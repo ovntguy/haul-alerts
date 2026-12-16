@@ -79,12 +79,16 @@
   // ahead, or null if the incident is not on the route ahead.
   function incidentAhead(geometry, ctx) {
     const alongs = [];
-    for (const c of flatCoords(geometry)) {
+    const coords = flatCoords(geometry);
+    for (const c of coords) {
       const r = locate(ctx.pts, ctx.cum, { lat: c[1], lon: c[0] }, ctx.segFrom, ctx.segTo);
       if (r.d <= ctx.tol) alongs.push(r.along);
     }
-    const ahead = alongs.filter(a => a >= ctx.alongPos - 200);
+    // A crossing road only touches the route at one spot; require most of the incident to follow it.
+    if (ctx.minFrac && coords.length >= 3 && alongs.length / coords.length < ctx.minFrac) return null;
+    const ahead = alongs.filter(a => a >= ctx.alongPos - 100);
     if (!ahead.length) return null;
+    if (alongs.some(a => a < ctx.alongPos)) return 0; // we are inside it
     return Math.max(0, Math.min(...ahead) - ctx.alongPos);
   }
 
@@ -120,6 +124,7 @@
       delaySec: p.delay || 0,
       lengthM: p.length || 0,
       road: (p.roadNumbers || []).join(' / '),
+      roads: (p.roadNumbers || []).map(normRoad).filter(Boolean),
       from: p.from || '', to: p.to || '',
       geometry: raw.geometry
     };
@@ -143,6 +148,41 @@
     return s + '.';
   }
 
-  const api = { MI, hav, buildCum, locate, segAt, chunkBoxes, incidentAhead, classify, isRelevant, normalize, phrase, milesText };
+  // Spoken text: label and distance only, no road names.
+  function say(inc, distM) {
+    const mi = distM / MI;
+    let w;
+    if (mi < 0.25) w = 'right now';
+    else if (mi < 1) w = 'in less than a mile';
+    else { const r = Math.round(mi); w = 'in ' + r + (r === 1 ? ' mile' : ' miles'); }
+    return inc.label + ' ahead ' + w + '.';
+  }
+
+  function normRoad(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+
+  // Which numbered roads the planned route uses, by distance along the route.
+  function buildRoadSpans(instructions, total) {
+    const ins = (instructions || []).filter(i => i && i.routeOffsetInMeters != null)
+      .sort((a, b) => a.routeOffsetInMeters - b.routeOffsetInMeters);
+    return ins.map((i, k) => ({
+      start: i.routeOffsetInMeters,
+      end: k + 1 < ins.length ? ins[k + 1].routeOffsetInMeters : total,
+      roads: new Set((i.roadNumbers || []).map(normRoad).filter(Boolean))
+    }));
+  }
+  function roadsAt(spans, along, pad) {
+    const out = new Set();
+    for (const s of spans || []) if (s.end >= along - pad && s.start <= along + pad) s.roads.forEach(r => out.add(r));
+    return out;
+  }
+  // true = on a road we use, false = a different road, null = can't tell
+  function onRoute(inc, along, spans) {
+    if (!inc.roads || !inc.roads.length) return null;
+    const mine = roadsAt(spans, along, 300);
+    if (!mine.size) return null;
+    return inc.roads.some(r => mine.has(r));
+  }
+
+  const api = { normRoad, buildRoadSpans, roadsAt, onRoute, say, MI, hav, buildCum, locate, segAt, chunkBoxes, incidentAhead, classify, isRelevant, normalize, phrase, milesText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -42,7 +42,8 @@ details summary{cursor:pointer;font-weight:600}
 #banner.amb{background:#33230a;border-color:var(--amb)}
 #banner.ok{border-color:var(--grn)}
 #bTitle{font-size:34px;font-weight:800;line-height:1.1}
-#bText{font-size:22px;margin-top:8px}
+#bDist{font-size:64px;font-weight:800;line-height:1.05;margin-top:6px}
+#bText{font-size:20px;margin-top:8px;color:var(--dim)}
 #ahead{flex:1;overflow:auto;margin:6px 0}
 .it{display:flex;justify-content:space-between;gap:10px;padding:12px 6px;border-bottom:1px solid var(--line);font-size:18px}
 .it .k{font-weight:700}
@@ -88,9 +89,9 @@ details summary{cursor:pointer;font-weight:600}
     <details>
       <summary>Settings</summary>
       <label for="look">Alert distance ahead (miles)</label>
-      <input id="look" type="number" min="5" max="150" value="40">
+      <input id="look" type="number" min="5" max="150" value="50">
       <label for="poll">Check every (seconds)</label>
-      <input id="poll" type="number" min="30" max="300" value="90">
+      <input id="poll" type="number" min="30" max="300" value="180">
       <div class="chk"><input id="k_crash" type="checkbox" checked><span>Crashes</span></div>
       <div class="chk"><input id="k_closure" type="checkbox" checked><span>Road closed</span></div>
       <div class="chk"><input id="k_lane" type="checkbox" checked><span>Lane closures</span></div>
@@ -112,7 +113,7 @@ details summary{cursor:pointer;font-weight:600}
 
 <div id="drive" class="hide">
   <div id="bar"><span id="gps">GPS...</span><span id="chk">Checking...</span></div>
-  <div id="banner" class="ok"><div id="bTitle">Route active</div><div id="bText">Watching the road ahead.</div></div>
+  <div id="banner" class="ok"><div id="bTitle">Route active</div><div id="bDist"></div><div id="bText">Watching the road ahead.</div></div>
   <div id="ahead"></div>
   <div id="stats">
     <div><b id="sLeft">--</b><span>miles left</span></div>

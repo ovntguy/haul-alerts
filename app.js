@@ -21,7 +21,7 @@
     pollT: null, demoT: null, watchId: null, wake: null, polling: false, apiFail: 0
   };
   if (!S.routes) { S.routes = []; store.set('ha_routes', S.routes); }
-  const defaults = { look: 40, poll: 90, voice: true, demo: false, demoSpeed: 30,
+  const defaults = { look: 50, poll: 180, voice: true, demo: false, demoSpeed: 30,
     kinds: { crash: true, closure: true, lane: true, jam: true, stalled: true, hazard: true, work: false } };
   const cfg = Object.assign({}, defaults, store.get('ha_cfg', {}));
   cfg.kinds = Object.assign({}, defaults.kinds, cfg.kinds || {});
@@ -38,7 +38,7 @@
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.checked = !!cfg.kinds[k]; });
   }
   function readCfgUi() {
-    cfg.look = Math.max(5, +$('look').value || 40); cfg.poll = Math.max(30, +$('poll').value || 90);
+    cfg.look = Math.max(5, +$('look').value || 50); cfg.poll = Math.max(30, +$('poll').value || 180);
     cfg.voice = $('voice').checked; cfg.demo = $('demo').checked; cfg.demoSpeed = Math.max(1, +$('demoSpeed').value || 30);
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) cfg.kinds[k] = e.checked; });
     store.set('ha_cfg', cfg);
@@ -61,6 +61,7 @@
   };
   $('del').onclick = () => {
     const v = $('saved').value; if (v === '') return;
+    if (!confirm('Delete saved route "' + S.routes[+v].name + '"?')) return;
     S.routes.splice(+v, 1); store.set('ha_routes', S.routes); fillSaved(); $('from').value = ''; $('to').value = '';
   };
   $('saveKey').onclick = () => { S.key = $('key').value.trim(); store.set('ha_key', S.key); msg('keyMsg', S.key ? 'Key saved on this device.' : 'Key cleared.'); };
@@ -71,7 +72,7 @@
   };
   ['look', 'poll', 'voice', 'demo', 'demoSpeed'].forEach(id => $(id).addEventListener('change', readCfgUi));
   Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.addEventListener('change', readCfgUi); });
-  $('testAlert').onclick = () => { unlockAudio(); raise({ kind: 'crash', title: 'Test alert', text: 'Crash in 12 miles on I 20. Test only.', speak: 'Crash in 12 miles on I 20. This is a test.' }, true); };
+  $('testAlert').onclick = () => { unlockAudio(); raise({ kind: 'crash', title: 'Crash ahead', dist: '12 mi', text: 'Test only.', speak: 'Crash ahead in 12 miles. This is a test.', sys: true }, true); };
 
   function msg(id, t, err) { const e = $(id); e.textContent = t; e.className = 'msg' + (err ? ' err' : ''); }
 
@@ -95,14 +96,15 @@
     let u = 'https://api.tomtom.com/routing/1/calculateRoute/' + o.lat + ',' + o.lon + ':' + d.lat + ',' + d.lon + '/json?key=' + encodeURIComponent(S.key) +
       '&travelMode=truck&vehicleCommercial=true&routeType=fastest&traffic=true&computeTravelTimeFor=all' +
       '&vehicleWeight=' + TRUCK.weightKg + '&vehicleHeight=' + TRUCK.heightM + '&vehicleWidth=' + TRUCK.widthM +
-      '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh;
+      '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh + '&instructionsType=text&language=en-US';
     if (TRUCK.avoidTolls) u += '&avoid=tollRoads';
     const j = await api(u);
     const rt = j.routes && j.routes[0];
     if (!rt) throw new Error('No truck route found');
     const pts = [];
     rt.legs.forEach(l => l.points.forEach(p => pts.push({ lat: p.latitude, lon: p.longitude })));
-    return { pts, cum: C.buildCum(pts), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
+    const spans = C.buildRoadSpans(rt.guidance && rt.guidance.instructions, rt.summary.lengthInMeters);
+    return { pts, spans, cum: C.buildCum(pts), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
   }
   async function fetchIncidents(boxes) {
     const fields = '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,iconCategory},from,to,length,delay,roadNumbers,timeValidity}}}';
@@ -166,7 +168,8 @@
     const urgent = a.kind === 'crash' || a.kind === 'closure';
     const cls = urgent ? 'red' : 'amb';
     if (forceShow) { $('drive').classList.remove('hide'); $('setup').classList.add('hide'); }
-    const b = $('banner'); b.className = cls; $('bTitle').textContent = a.title; $('bText').textContent = a.text;
+    const b = $('banner'); b.className = cls; $('bTitle').textContent = a.title; $('bDist').textContent = a.dist || ''; $('bText').textContent = a.text;
+    if (a.sys) S.sysUntil = Date.now() + 8000;
     chime(urgent); speak(a.speak || a.text, urgent);
     if (navigator.vibrate) try { navigator.vibrate(urgent ? [300, 100, 300, 100, 300] : [300, 100, 300]); } catch (e) {}
     if (forceShow) setTimeout(() => { if (!S.trip) { $('drive').classList.add('hide'); $('setup').classList.remove('hide'); } }, 6000);
@@ -178,7 +181,7 @@
     readCfgUi(); unlockAudio();
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0;
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
-    $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bText').textContent = 'Watching the road ahead.';
+    $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bDist').textContent = ''; $('bText').textContent = 'Watching the road ahead.';
     speak('Trip started. Watching the road ahead.');
     try { if (navigator.wakeLock) S.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (cfg.demo) startDemo(); else startGps();
@@ -233,7 +236,7 @@
     try {
       const rt = await calcRoute({ lat: S.pos.lat, lon: S.pos.lon }, S.route.dest);
       rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.alerts = new Map();
-      $('banner').className = 'amb'; $('bTitle').textContent = 'Rerouted'; $('bText').textContent = 'New truck route calculated.';
+      $('banner').className = 'amb'; $('bTitle').textContent = 'Rerouted'; $('bDist').textContent = ''; $('bText').textContent = 'New truck route calculated.'; S.sysUntil = Date.now() + 8000;
       speak('Rerouted.'); poll();
     } catch (e) { $('chk').textContent = 'Reroute failed: ' + e.message; }
   }
@@ -246,23 +249,32 @@
       const rt = S.route, to = S.along + (cfg.look + 5) * C.MI;
       const boxes = C.chunkBoxes(rt.pts, rt.cum, S.along, to);
       lastIncidents = await fetchIncidents(boxes);
+      const live = new Set(lastIncidents.map(i => i.id));
+      for (const id of [...S.alerts.keys()]) if (!live.has(id)) S.alerts.delete(id); // cleared upstream: forget it
       S.apiFail = 0; $('chk').textContent = 'Checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       evaluate();
     } catch (e) {
       S.apiFail++; $('chk').textContent = 'Alerts offline: ' + e.message;
-      if (S.apiFail === 2) raise({ kind: 'other', title: 'Alerts offline', text: e.message, speak: 'Traffic alerts are offline.' });
+      if (S.apiFail === 2) raise({ kind: 'other', title: 'Alerts offline', text: e.message, speak: 'Traffic alerts are offline.', sys: true });
     } finally { S.polling = false; }
   }
   function evaluate() {
     if (!S.trip || !S.route) return;
     const rt = S.route;
     const ctx = { pts: rt.pts, cum: rt.cum, alongPos: S.along, tol: TOL_M,
-      segFrom: C.segAt(rt.cum, Math.max(0, S.along - 300)), segTo: C.segAt(rt.cum, S.along + cfg.look * C.MI) + 1 };
+      segFrom: C.segAt(rt.cum, Math.max(0, S.along - 200)), segTo: C.segAt(rt.cum, S.along + cfg.look * C.MI) + 1 };
     const ahead = [];
     for (const inc of lastIncidents) {
       if (!C.isRelevant(inc, cfg.kinds)) continue;
-      const d = C.incidentAhead(inc.geometry, ctx);
+      let d = C.incidentAhead(inc.geometry, ctx);
       if (d == null || d > cfg.look * C.MI) continue;
+      // Only incidents on the roads we are actually driving.
+      const on = C.onRoute(inc, S.along + d, rt.spans);
+      if (on === false) continue;                 // different numbered road (cross street, ramp road)
+      if (on === null) {                          // road unknown: demand a tight match along the route
+        d = C.incidentAhead(inc.geometry, Object.assign({}, ctx, { tol: 40, minFrac: 0.5 }));
+        if (d == null || d > cfg.look * C.MI) continue;
+      }
       ahead.push({ inc, d });
     }
     ahead.sort((a, b) => a.d - b.d);
@@ -271,22 +283,36 @@
       const urgent = inc.kind === 'crash' || inc.kind === 'closure';
       if (!st.seen) {
         st.seen = true; if (d <= NEAR_M) st.near = true;
-        raise({ kind: inc.kind, title: inc.label + ' ahead', text: C.phrase(inc, d, false) + (inc.text ? ' ' + inc.text + '.' : ''), speak: C.phrase(inc, d, false) });
+        raise({ kind: inc.kind, title: inc.label + ' ahead', text: '', speak: C.say(inc, d) });
       } else if (!st.near && d <= NEAR_M) {
         st.near = true;
-        raise({ kind: inc.kind, title: inc.label + ' ' + C.milesText(d), text: C.phrase(inc, d, true), speak: C.phrase(inc, d, true) });
+        raise({ kind: inc.kind, title: inc.label + ' ahead', text: '', speak: C.say(inc, d) });
       }
       S.alerts.set(inc.id, st);
     }
+    updateBanner(ahead);
     const box = $('ahead'); box.innerHTML = '';
     if (!ahead.length) { const e = document.createElement('div'); e.className = 'it'; e.textContent = 'Nothing reported on your route for the next ' + cfg.look + ' miles.'; box.appendChild(e); }
     ahead.slice(0, 6).forEach(({ inc, d }) => {
       const row = document.createElement('div'); row.className = 'it ' + ((inc.kind === 'crash' || inc.kind === 'closure') ? 'red' : 'amb');
       const k = document.createElement('span'); k.className = 'k'; k.textContent = inc.label + (inc.road ? ' ' + inc.road : '');
-      const m = document.createElement('span'); m.textContent = (d / C.MI < 10 ? (d / C.MI).toFixed(1) : Math.round(d / C.MI)) + ' mi';
+      const m = document.createElement('span'); m.textContent = fmtMi(d);
       row.appendChild(k); row.appendChild(m); box.appendChild(row);
     });
-    if (!ahead.length && $('banner').className !== 'ok' && Date.now() - (S.lastRaise || 0) > 30000) { /* leave last banner visible */ }
+  }
+  function fmtMi(d) { const mi = d / C.MI; return (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi'; }
+  function updateBanner(ahead) {
+    if (Date.now() < (S.sysUntil || 0)) return;
+    const b = $('banner');
+    if (!ahead.length) {
+      b.className = 'ok'; $('bTitle').textContent = 'Route clear'; $('bDist').textContent = '';
+      $('bText').textContent = 'Nothing reported for the next ' + cfg.look + ' miles.'; return;
+    }
+    const { inc, d } = ahead[0];
+    b.className = (inc.kind === 'crash' || inc.kind === 'closure') ? 'red' : 'amb';
+    $('bTitle').textContent = inc.label + ' ahead';
+    $('bDist').textContent = fmtMi(d);
+    $('bText').textContent = inc.road || '';
   }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
