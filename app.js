@@ -181,8 +181,8 @@
     readCfgUi(); unlockAudio();
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0;
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
-    $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bDist').textContent = ''; $('bText').textContent = 'Watching the road ahead.';
-    speak('Trip started. Watching the road ahead.');
+    $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bDist').textContent = ''; $('bText').textContent = 'Watching the road with you.';
+    speak('Trip started. Watching the road with you.');
     try { if (navigator.wakeLock) S.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (cfg.demo) startDemo(); else startGps();
     poll(); S.pollT = setInterval(poll, cfg.poll * 1000);
@@ -295,7 +295,7 @@
     if (!ahead.length) { const e = document.createElement('div'); e.className = 'it'; e.textContent = 'Nothing reported on your route for the next ' + cfg.look + ' miles.'; box.appendChild(e); }
     ahead.slice(0, 6).forEach(({ inc, d }) => {
       const row = document.createElement('div'); row.className = 'it ' + ((inc.kind === 'crash' || inc.kind === 'closure') ? 'red' : 'amb');
-      const k = document.createElement('span'); k.className = 'k'; k.textContent = inc.label + (inc.road ? ' ' + inc.road : '');
+      const k = document.createElement('span'); k.className = 'k'; const dm = C.delayText(inc.delaySec).replace('about ', '~').replace(' minutes', ' min').replace(' minute', ' min'); k.textContent = inc.label + (inc.road ? ' ' + inc.road : '') + (dm ? ' (' + dm + ')' : '');
       const m = document.createElement('span'); m.textContent = fmtMi(d);
       row.appendChild(k); row.appendChild(m); box.appendChild(row);
     });
@@ -312,7 +312,8 @@
     b.className = (inc.kind === 'crash' || inc.kind === 'closure') ? 'red' : 'amb';
     $('bTitle').textContent = inc.label + ' ahead';
     $('bDist').textContent = fmtMi(d);
-    $('bText').textContent = inc.road || '';
+    const dt = C.delayText(inc.delaySec);
+    $('bText').textContent = [dt ? 'Delay ' + dt : '', inc.road].filter(Boolean).join('  |  ');
   }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

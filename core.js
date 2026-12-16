@@ -155,7 +155,17 @@
     if (mi < 0.25) w = 'right now';
     else if (mi < 1) w = 'in less than a mile';
     else { const r = Math.round(mi); w = 'in ' + r + (r === 1 ? ' mile' : ' miles'); }
-    return inc.label + ' ahead ' + w + '.';
+    const dt = delayText(inc.delaySec);
+    return inc.label + ' ahead ' + w + '.' + (dt ? ' Delay ' + dt + '.' : '');
+  }
+
+  // "about 12 minutes" / "about 1 hour 5 minutes"; empty when there is no usable delay.
+  function delayText(sec) {
+    if (!sec || sec < 60 || sec > 4 * 3600) return '';
+    const m = Math.round(sec / 60);
+    if (m < 60) return 'about ' + m + (m === 1 ? ' minute' : ' minutes');
+    const h = Math.floor(m / 60), r = m % 60;
+    return 'about ' + h + (h === 1 ? ' hour' : ' hours') + (r ? ' ' + r + (r === 1 ? ' minute' : ' minutes') : '');
   }
 
   function normRoad(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
@@ -183,6 +193,6 @@
     return inc.roads.some(r => mine.has(r));
   }
 
-  const api = { normRoad, buildRoadSpans, roadsAt, onRoute, say, MI, hav, buildCum, locate, segAt, chunkBoxes, incidentAhead, classify, isRelevant, normalize, phrase, milesText };
+  const api = { normRoad, buildRoadSpans, roadsAt, onRoute, say, delayText, MI, hav, buildCum, locate, segAt, chunkBoxes, incidentAhead, classify, isRelevant, normalize, phrase, milesText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
