@@ -1,0 +1,293 @@
+(function () {
+  'use strict';
+  const C = window.Core;
+
+  // Truck profile (metric for TomTom): 80,000 lb, 13 ft 9 in, 70 mph, ~72 ft combo, no tolls.
+  const TRUCK = { weightKg: 36287, heightM: 4.19, widthM: 2.6, lengthM: 22, maxKmh: 112, avoidTolls: true };
+  const TOL_M = 100;          // how close an incident must be to the route
+  const NEAR_M = 5 * C.MI;    // second, shorter warning at 5 miles
+
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+
+  const S = {
+    key: store.get('ha_key', ''),
+    routes: store.get('ha_routes', null),
+    route: null, trip: false, alerts: new Map(),
+    along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0,
+    pollT: null, demoT: null, watchId: null, wake: null, polling: false, apiFail: 0
+  };
+  if (!S.routes) { S.routes = []; store.set('ha_routes', S.routes); }
+  const defaults = { look: 40, poll: 90, voice: true, demo: false, demoSpeed: 30,
+    kinds: { crash: true, closure: true, lane: true, jam: true, stalled: true, hazard: true, work: false } };
+  const cfg = Object.assign({}, defaults, store.get('ha_cfg', {}));
+  cfg.kinds = Object.assign({}, defaults.kinds, cfg.kinds || {});
+
+  // ---------- setup UI ----------
+  function fillSaved() {
+    const sel = $('saved'); sel.innerHTML = '';
+    const o0 = document.createElement('option'); o0.value = ''; o0.textContent = '(new route)'; sel.appendChild(o0);
+    S.routes.forEach((r, i) => { const o = document.createElement('option'); o.value = i; o.textContent = r.name; sel.appendChild(o); });
+  }
+  function loadCfgUi() {
+    $('key').value = S.key; $('look').value = cfg.look; $('poll').value = cfg.poll;
+    $('voice').checked = cfg.voice; $('demo').checked = cfg.demo; $('demoSpeed').value = cfg.demoSpeed;
+    Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.checked = !!cfg.kinds[k]; });
+  }
+  function readCfgUi() {
+    cfg.look = Math.max(5, +$('look').value || 40); cfg.poll = Math.max(30, +$('poll').value || 90);
+    cfg.voice = $('voice').checked; cfg.demo = $('demo').checked; cfg.demoSpeed = Math.max(1, +$('demoSpeed').value || 30);
+    Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) cfg.kinds[k] = e.checked; });
+    store.set('ha_cfg', cfg);
+  }
+  fillSaved(); loadCfgUi(); selectSaved(0);
+
+  function selectSaved(i) {
+    const r = S.routes[i];
+    $('saved').value = r ? String(i) : '';
+    if (r) { $('from').value = r.from; $('to').value = r.to; }
+  }
+  $('saved').onchange = () => { const v = $('saved').value; if (v === '') { $('from').value = ''; $('to').value = ''; } else selectSaved(+v); };
+  $('save').onclick = () => {
+    const from = $('from').value.trim(), to = $('to').value.trim();
+    if (!from || !to) return msg('planMsg', 'Enter From and To first.', true);
+    const name = (prompt ? prompt('Name for this route:', from.split(',')[0] + ' to ' + to.split(',')[0]) : null);
+    if (!name) return;
+    S.routes.push({ name, from, to }); store.set('ha_routes', S.routes); fillSaved(); selectSaved(S.routes.length - 1);
+    msg('planMsg', 'Saved.');
+  };
+  $('del').onclick = () => {
+    const v = $('saved').value; if (v === '') return;
+    S.routes.splice(+v, 1); store.set('ha_routes', S.routes); fillSaved(); $('from').value = ''; $('to').value = '';
+  };
+  $('saveKey').onclick = () => { S.key = $('key').value.trim(); store.set('ha_key', S.key); msg('keyMsg', S.key ? 'Key saved on this device.' : 'Key cleared.'); };
+  $('testKey').onclick = async () => {
+    S.key = $('key').value.trim(); store.set('ha_key', S.key);
+    try { const g = await geocode('Birmingham, AL'); msg('keyMsg', 'Key works: found ' + g.label); }
+    catch (e) { msg('keyMsg', 'Key test failed: ' + e.message, true); }
+  };
+  ['look', 'poll', 'voice', 'demo', 'demoSpeed'].forEach(id => $(id).addEventListener('change', readCfgUi));
+  Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.addEventListener('change', readCfgUi); });
+  $('testAlert').onclick = () => { unlockAudio(); raise({ kind: 'crash', title: 'Test alert', text: 'Crash in 12 miles on I 20. Test only.', speak: 'Crash in 12 miles on I 20. This is a test.' }, true); };
+
+  function msg(id, t, err) { const e = $(id); e.textContent = t; e.className = 'msg' + (err ? ' err' : ''); }
+
+  // ---------- TomTom ----------
+  async function api(url) {
+    let r;
+    try { r = await fetch(url); } catch (e) { throw new Error('No connection'); }
+    if (r.status === 403 || r.status === 401) throw new Error('Key rejected (' + r.status + ')');
+    if (r.status === 429) throw new Error('Too many requests (daily limit?)');
+    if (!r.ok) { let t = ''; try { t = (await r.json()).detailedError.message; } catch (e) {} throw new Error('TomTom error ' + r.status + (t ? ': ' + t : '')); }
+    return r.json();
+  }
+  async function geocode(q) {
+    if (!S.key) throw new Error('Add your TomTom key first');
+    const d = await api('https://api.tomtom.com/search/2/geocode/' + encodeURIComponent(q) + '.json?key=' + encodeURIComponent(S.key) + '&limit=1&countrySet=US');
+    const r = d.results && d.results[0];
+    if (!r) throw new Error('Not found: ' + q);
+    return { lat: r.position.lat, lon: r.position.lon, label: r.address.freeformAddress };
+  }
+  async function calcRoute(o, d) {
+    let u = 'https://api.tomtom.com/routing/1/calculateRoute/' + o.lat + ',' + o.lon + ':' + d.lat + ',' + d.lon + '/json?key=' + encodeURIComponent(S.key) +
+      '&travelMode=truck&vehicleCommercial=true&routeType=fastest&traffic=true&computeTravelTimeFor=all' +
+      '&vehicleWeight=' + TRUCK.weightKg + '&vehicleHeight=' + TRUCK.heightM + '&vehicleWidth=' + TRUCK.widthM +
+      '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh;
+    if (TRUCK.avoidTolls) u += '&avoid=tollRoads';
+    const j = await api(u);
+    const rt = j.routes && j.routes[0];
+    if (!rt) throw new Error('No truck route found');
+    const pts = [];
+    rt.legs.forEach(l => l.points.forEach(p => pts.push({ lat: p.latitude, lon: p.longitude })));
+    return { pts, cum: C.buildCum(pts), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
+  }
+  async function fetchIncidents(boxes) {
+    const fields = '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,iconCategory},from,to,length,delay,roadNumbers,timeValidity}}}';
+    const seen = new Map();
+    for (const b of boxes) {
+      const u = 'https://api.tomtom.com/traffic/services/5/incidentDetails?key=' + encodeURIComponent(S.key) +
+        '&bbox=' + b.map(n => n.toFixed(5)).join(',') + '&fields=' + encodeURIComponent(fields) + '&language=en-GB&timeValidityFilter=present';
+      const j = await api(u);
+      (j.incidents || []).forEach(i => { const n = C.normalize(i); if (!seen.has(n.id)) seen.set(n.id, n); });
+    }
+    return [...seen.values()];
+  }
+
+  // ---------- plan ----------
+  $('plan').onclick = async () => {
+    readCfgUi(); S.key = $('key').value.trim(); store.set('ha_key', S.key);
+    $('depart').disabled = true; $('sum').classList.add('hide'); msg('planMsg', 'Planning...');
+    try {
+      const to = await geocode($('to').value.trim());
+      let from;
+      if ($('useGps').checked) {
+        const p = await getFix(); from = { lat: p.lat, lon: p.lon, label: 'Current location' };
+      } else from = await geocode($('from').value.trim());
+      const rt = await calcRoute(from, to);
+      rt.from = from; S.route = rt;
+      const hrs = rt.time / 3600, h = Math.floor(hrs), m = Math.round((hrs - h) * 60);
+      $('sum').innerHTML = '<div><b>' + Math.round(rt.total / C.MI) + '</b> miles</div><div><b>' + h + 'h ' + m + 'm</b></div><div>Traffic delay <b>' + Math.round(rt.delay / 60) + '</b> min</div>';
+      $('sum').classList.remove('hide');
+      msg('planMsg', 'From ' + from.label + ' to ' + to.label + '. Truck route, no tolls.');
+      $('depart').disabled = false;
+    } catch (e) { msg('planMsg', e.message, true); }
+  };
+  function getFix() {
+    return new Promise((res, rej) => {
+      if (!navigator.geolocation) return rej(new Error('No GPS available'));
+      navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lon: p.coords.longitude }), e => rej(new Error('GPS: ' + e.message)), { enableHighAccuracy: true, timeout: 15000 });
+    });
+  }
+
+  // ---------- alerts: sound + voice ----------
+  let actx = null;
+  function unlockAudio() {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {}
+    try { if (window.speechSynthesis) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}
+  }
+  function chime(urgent) {
+    if (!actx) return;
+    const seq = urgent ? [880, 660, 880, 660] : [660, 880];
+    seq.forEach((f, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.frequency.value = f; o.type = 'sine'; o.connect(g); g.connect(actx.destination);
+      const t = actx.currentTime + i * 0.22; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+      o.start(t); o.stop(t + 0.22);
+    });
+  }
+  function speak(t, urgent) {
+    if (!cfg.voice || !window.speechSynthesis) return;
+    try { if (urgent) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.rate = 1.0; u.volume = 1; speechSynthesis.speak(u); } catch (e) {}
+  }
+  function raise(a, forceShow) {
+    const urgent = a.kind === 'crash' || a.kind === 'closure';
+    const cls = urgent ? 'red' : 'amb';
+    if (forceShow) { $('drive').classList.remove('hide'); $('setup').classList.add('hide'); }
+    const b = $('banner'); b.className = cls; $('bTitle').textContent = a.title; $('bText').textContent = a.text;
+    chime(urgent); speak(a.speak || a.text, urgent);
+    if (navigator.vibrate) try { navigator.vibrate(urgent ? [300, 100, 300, 100, 300] : [300, 100, 300]); } catch (e) {}
+    if (forceShow) setTimeout(() => { if (!S.trip) { $('drive').classList.add('hide'); $('setup').classList.remove('hide'); } }, 6000);
+  }
+
+  // ---------- trip ----------
+  $('depart').onclick = async () => {
+    if (!S.route) return;
+    readCfgUi(); unlockAudio();
+    S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0;
+    $('setup').classList.add('hide'); $('drive').classList.remove('hide');
+    $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bText').textContent = 'Watching the road ahead.';
+    speak('Trip started. Watching the road ahead.');
+    try { if (navigator.wakeLock) S.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+    if (cfg.demo) startDemo(); else startGps();
+    poll(); S.pollT = setInterval(poll, cfg.poll * 1000);
+  };
+  $('end').onclick = endTrip;
+  function endTrip() {
+    S.trip = false; clearInterval(S.pollT); clearInterval(S.demoT);
+    if (S.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(S.watchId);
+    S.watchId = null; try { if (S.wake) S.wake.release(); } catch (e) {} S.wake = null;
+    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+    $('drive').classList.add('hide'); $('setup').classList.remove('hide');
+  }
+  document.addEventListener('visibilitychange', async () => {
+    if (S.trip && document.visibilityState === 'visible' && navigator.wakeLock) { try { S.wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+  });
+
+  function startGps() {
+    if (!navigator.geolocation) { $('gps').textContent = 'No GPS'; return; }
+    S.watchId = navigator.geolocation.watchPosition(p => {
+      onFix({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, acc: p.coords.accuracy });
+    }, e => { $('gps').textContent = 'GPS error: ' + e.message; }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+  }
+  function startDemo() {
+    let along = 0; const rt = S.route;
+    S.demoT = setInterval(() => {
+      along += 27 * cfg.demoSpeed; // ~60 mph in m/s * multiplier, 1 tick = 1 s
+      if (along >= rt.total) { along = rt.total - 1; }
+      const i = C.segAt(rt.cum, along), a = rt.pts[i], b = rt.pts[i + 1], f = (along - rt.cum[i]) / Math.max(1, rt.cum[i + 1] - rt.cum[i]);
+      onFix({ lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f, speed: 27, acc: 5, demo: true });
+    }, 1000);
+  }
+
+  function onFix(p) {
+    if (!S.trip) return;
+    S.pos = p; const rt = S.route;
+    let r = C.locate(rt.pts, rt.cum, p, S.lastSeg - 30, C.segAt(rt.cum, S.along + 4000));
+    if (r.d > 300) r = C.locate(rt.pts, rt.cum, p, 0, null);
+    if (r.d > 300) { S.offCount++; if (S.offCount >= 3) reroute(); } else { S.offCount = 0; S.lastSeg = r.seg; S.along = Math.max(r.along, 0); }
+    $('gps').textContent = p.demo ? 'DEMO position' : 'GPS ok' + (p.acc ? ' (' + Math.round(p.acc) + ' m)' : '');
+    const left = Math.max(0, rt.total - S.along);
+    $('sLeft').textContent = Math.round(left / C.MI);
+    const mins = rt.time * (left / rt.total) / 60; const eta = new Date(Date.now() + mins * 60000);
+    $('sEta').textContent = eta.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    $('sSpd').textContent = p.speed != null && p.speed >= 0 ? Math.round(p.speed * 2.23694) : '--';
+    if (left < 400) { speak('You have arrived.'); endTrip(); }
+    else evaluate();
+  }
+  async function reroute() {
+    if (Date.now() - S.lastReroute < 120000 || !S.pos) return;
+    S.lastReroute = Date.now(); S.offCount = 0;
+    try {
+      const rt = await calcRoute({ lat: S.pos.lat, lon: S.pos.lon }, S.route.dest);
+      rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.alerts = new Map();
+      $('banner').className = 'amb'; $('bTitle').textContent = 'Rerouted'; $('bText').textContent = 'New truck route calculated.';
+      speak('Rerouted.'); poll();
+    } catch (e) { $('chk').textContent = 'Reroute failed: ' + e.message; }
+  }
+
+  // ---------- incident polling ----------
+  let lastIncidents = [];
+  async function poll() {
+    if (!S.trip || S.polling) return; S.polling = true;
+    try {
+      const rt = S.route, to = S.along + (cfg.look + 5) * C.MI;
+      const boxes = C.chunkBoxes(rt.pts, rt.cum, S.along, to);
+      lastIncidents = await fetchIncidents(boxes);
+      S.apiFail = 0; $('chk').textContent = 'Checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      evaluate();
+    } catch (e) {
+      S.apiFail++; $('chk').textContent = 'Alerts offline: ' + e.message;
+      if (S.apiFail === 2) raise({ kind: 'other', title: 'Alerts offline', text: e.message, speak: 'Traffic alerts are offline.' });
+    } finally { S.polling = false; }
+  }
+  function evaluate() {
+    if (!S.trip || !S.route) return;
+    const rt = S.route;
+    const ctx = { pts: rt.pts, cum: rt.cum, alongPos: S.along, tol: TOL_M,
+      segFrom: C.segAt(rt.cum, Math.max(0, S.along - 300)), segTo: C.segAt(rt.cum, S.along + cfg.look * C.MI) + 1 };
+    const ahead = [];
+    for (const inc of lastIncidents) {
+      if (!C.isRelevant(inc, cfg.kinds)) continue;
+      const d = C.incidentAhead(inc.geometry, ctx);
+      if (d == null || d > cfg.look * C.MI) continue;
+      ahead.push({ inc, d });
+    }
+    ahead.sort((a, b) => a.d - b.d);
+    for (const { inc, d } of ahead) {
+      const st = S.alerts.get(inc.id) || { seen: false, near: false };
+      const urgent = inc.kind === 'crash' || inc.kind === 'closure';
+      if (!st.seen) {
+        st.seen = true; if (d <= NEAR_M) st.near = true;
+        raise({ kind: inc.kind, title: inc.label + ' ahead', text: C.phrase(inc, d, false) + (inc.text ? ' ' + inc.text + '.' : ''), speak: C.phrase(inc, d, false) });
+      } else if (!st.near && d <= NEAR_M) {
+        st.near = true;
+        raise({ kind: inc.kind, title: inc.label + ' ' + C.milesText(d), text: C.phrase(inc, d, true), speak: C.phrase(inc, d, true) });
+      }
+      S.alerts.set(inc.id, st);
+    }
+    const box = $('ahead'); box.innerHTML = '';
+    if (!ahead.length) { const e = document.createElement('div'); e.className = 'it'; e.textContent = 'Nothing reported on your route for the next ' + cfg.look + ' miles.'; box.appendChild(e); }
+    ahead.slice(0, 6).forEach(({ inc, d }) => {
+      const row = document.createElement('div'); row.className = 'it ' + ((inc.kind === 'crash' || inc.kind === 'closure') ? 'red' : 'amb');
+      const k = document.createElement('span'); k.className = 'k'; k.textContent = inc.label + (inc.road ? ' ' + inc.road : '');
+      const m = document.createElement('span'); m.textContent = (d / C.MI < 10 ? (d / C.MI).toFixed(1) : Math.round(d / C.MI)) + ' mi';
+      row.appendChild(k); row.appendChild(m); box.appendChild(row);
+    });
+    if (!ahead.length && $('banner').className !== 'ok' && Date.now() - (S.lastRaise || 0) > 30000) { /* leave last banner visible */ }
+  }
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
