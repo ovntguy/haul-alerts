@@ -141,6 +141,39 @@
     return 'yel';
   }
 
+  // The numbered roads that carry most of a route, in driving order, e.g. ['I-65', 'US-280'].
+  function mainRoads(instructions, total, max) {
+    const ins = (instructions || []).filter(i => i && i.routeOffsetInMeters != null).sort((a, b) => a.routeOffsetInMeters - b.routeOffsetInMeters);
+    const len = new Map();
+    ins.forEach((i, k) => {
+      const road = (i.roadNumbers || [])[0];
+      if (road) len.set(road, (len.get(road) || 0) + (k + 1 < ins.length ? ins[k + 1].routeOffsetInMeters : total) - i.routeOffsetInMeters);
+    });
+    const top = [...len].sort((a, b) => b[1] - a[1]).slice(0, max || 3).map(e => e[0]);
+    return [...len.keys()].filter(r => top.includes(r));
+  }
+
+  // Fit several routes into a w x h map: which 256px web map tiles to show, where, and each route in map pixels.
+  function mapView(routes, w, h, pad) {
+    pad = pad == null ? 16 : pad;
+    const unit = p => { const s = Math.sin(p.lat * Math.PI / 180); return [(p.lon + 180) / 360, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)]; };
+    const lines = routes.map(pts => pts.map(unit));
+    let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+    lines.forEach(l => l.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }));
+    let z = 17;
+    while (z > 0 && ((x1 - x0) * 256 * 2 ** z > w - 2 * pad || (y1 - y0) * 256 * 2 ** z > h - 2 * pad)) z--;
+    const size = 256 * 2 ** z, left = (x0 + x1) / 2 * size - w / 2, top = (y0 + y1) / 2 * size - h / 2;
+    const tiles = [];
+    for (let tx = Math.floor(left / 256); tx * 256 < left + w; tx++)
+      for (let ty = Math.floor(top / 256); ty * 256 < top + h; ty++)
+        if (tx >= 0 && ty >= 0 && tx < 2 ** z && ty < 2 ** z) tiles.push({ z, x: tx, y: ty, left: tx * 256 - left, top: ty * 256 - top });
+    const paths = lines.map(l => {
+      const step = Math.max(1, Math.floor(l.length / 600)); // plenty of detail for a phone-sized map
+      return l.filter((_, i) => i % step === 0 || i === l.length - 1).map(([x, y]) => [+(x * size - left).toFixed(1), +(y * size - top).toFixed(1)]);
+    });
+    return { z, tiles, paths };
+  }
+
   function classify(props) {
     const events = (props.events || []).map(e => e.description).filter(Boolean);
     const text = events.join('; ');
@@ -238,6 +271,6 @@
     return inc.roads.some(r => mine.has(r));
   }
 
-  const api = { severity, linkCauses, causeText, normRoad, buildRoadSpans, roadsAt, onRoute, say, delayText, MI, hav, buildCum, locate, segAt, chunkBoxes, incidentAhead, classify, isRelevant, normalize, phrase, milesText };
+  const api = { mainRoads, mapView, severity, linkCauses, causeText, normRoad, buildRoadSpans, roadsAt, onRoute, say, delayText, MI, hav, buildCum, locate, segAt, chunkBoxes, incidentAhead, classify, isRelevant, normalize, phrase, milesText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -33,6 +33,14 @@ button:disabled{opacity:.4}
 .sum{display:flex;gap:14px;flex-wrap:wrap;font-size:15px}
 .sum b{font-size:20px}
 details summary{cursor:pointer;font-weight:600}
+.opt{display:block;width:100%;text-align:left;margin-top:8px;font-size:15px;border:2px solid transparent}
+.opt.sel{border-color:var(--blu)}
+#map{position:relative;height:240px;overflow:hidden;border-radius:10px;margin-top:10px;background:#dfe5ea}
+#map img{position:absolute;width:256px;height:256px;max-width:none}
+#map svg{position:absolute;left:0;top:0}
+#map polyline{fill:none;stroke:#6b7686;stroke-width:5;stroke-linejoin:round;stroke-linecap:round;cursor:pointer}
+#map polyline.sel{stroke:#1d5fd6;stroke-width:6}
+#map span{position:absolute;right:4px;bottom:2px;font-size:11px;color:#222;background:#ffffffcc;padding:0 4px;border-radius:3px}
 .hide{display:none!important}
 /* drive screen */
 #drive{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
@@ -83,6 +91,8 @@ details summary{cursor:pointer;font-weight:600}
     </div>
     <div class="msg" id="planMsg"></div>
     <div class="sum hide" id="sum"></div>
+    <div id="options"></div>
+    <div id="map" class="hide"></div>
   </div>
 
   <button class="go" id="depart" disabled>DEPART</button>

@@ -19,7 +19,7 @@
   const S = {
     key: store.get('ha_key', ''),
     routes: store.get('ha_routes', null),
-    route: null, trip: false, alerts: new Map(),
+    route: null, options: [], trip: false, alerts: new Map(),
     park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0,
     pollT: null, demoT: null, watchId: null, wake: null, polling: null, apiFail: 0,
     gen: 0 // bumped on plan, depart, end trip and reroute; late replies from an older gen are dropped
@@ -79,7 +79,7 @@
   Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.addEventListener('change', readCfgUi); });
   // A route planned for the other vehicle type must not be driven: make the user plan again.
   $('truck').addEventListener('change', () => {
-    readCfgUi(); S.gen++; S.route = null; $('depart').disabled = true; $('sum').classList.add('hide');
+    readCfgUi(); S.gen++; S.route = null; $('depart').disabled = true; clearOptions();
     msg('planMsg', 'Tap Plan route to use this setting.');
   });
   $('testAlert').onclick = () => { unlockAudio(); raise({ kind: 'crash', title: 'Crash ahead', dist: '12 mi', text: 'Test only.', speak: 'Crash ahead in 12 miles. This is a test.', sys: true }, true); };
@@ -102,21 +102,25 @@
     if (!r) throw new Error('Not found: ' + q);
     return { lat: r.position.lat, lon: r.position.lon, label: r.address.freeformAddress };
   }
-  async function calcRoute(o, d, truck, heading) {
+  // Returns the best route first, then up to `alternatives` others.
+  async function calcRoute(o, d, truck, heading, alternatives) {
     let u = 'https://api.tomtom.com/routing/1/calculateRoute/' + o.lat + ',' + o.lon + ':' + d.lat + ',' + d.lon + '/json?key=' + encodeURIComponent(S.key) +
       '&routeType=fastest&traffic=true&computeTravelTimeFor=all&instructionsType=text&language=en-US';
     u += !truck ? '&travelMode=car' : '&travelMode=truck&vehicleCommercial=true' +
       '&vehicleWeight=' + TRUCK.weightKg + '&vehicleHeight=' + TRUCK.heightM + '&vehicleWidth=' + TRUCK.widthM +
       '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh;
     if (heading != null) u += '&vehicleHeading=' + heading; // don't plan a U-turn for a moving vehicle
+    if (alternatives) u += '&maxAlternatives=' + alternatives;
     if (TRUCK.avoidTolls) u += '&avoid=tollRoads';
     const j = await api(u);
-    const rt = j.routes && j.routes[0];
-    if (!rt) throw new Error(truck ? 'No truck route found' : 'No route found');
+    if (!j.routes || !j.routes.length) throw new Error(truck ? 'No truck route found' : 'No route found');
+    return j.routes.map(rt => {
     const pts = [];
     rt.legs.forEach(l => l.points.forEach(p => pts.push({ lat: p.latitude, lon: p.longitude })));
     const spans = C.buildRoadSpans(rt.guidance && rt.guidance.instructions, rt.summary.lengthInMeters);
-    return { truck, pts, spans, cum: C.buildCum(pts), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
+    const roads = C.mainRoads(rt.guidance && rt.guidance.instructions, rt.summary.lengthInMeters);
+    return { truck, roads, pts, spans, cum: C.buildCum(pts), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
+    });
   }
   async function fetchIncidents(boxes) {
     const fields = '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,iconCategory},from,to,length,delay,roadNumbers,timeValidity}}}';
@@ -134,7 +138,7 @@
   $('plan').onclick = async () => {
     readCfgUi(); S.key = $('key').value.trim(); store.set('ha_key', S.key);
     const gen = ++S.gen;
-    $('depart').disabled = true; $('sum').classList.add('hide'); msg('planMsg', 'Planning...');
+    $('depart').disabled = true; clearOptions(); msg('planMsg', 'Planning...');
     try {
       const to = await geocode($('to').value.trim());
       if (gen !== S.gen) return;
@@ -143,16 +147,46 @@
         const p = await getFix(); from = { lat: p.lat, lon: p.lon, label: 'Current location' };
       } else from = await geocode($('from').value.trim());
       if (gen !== S.gen) return;
-      const rt = await calcRoute(from, to, cfg.truck);
+      const options = await calcRoute(from, to, cfg.truck, null, 2);
       if (gen !== S.gen) return;
-      rt.from = from; S.route = rt;
-      const hrs = rt.time / 3600, h = Math.floor(hrs), m = Math.round((hrs - h) * 60);
-      $('sum').innerHTML = '<div><b>' + Math.round(rt.total / C.MI) + '</b> miles</div><div><b>' + h + 'h ' + m + 'm</b></div><div>Traffic delay <b>' + Math.round(rt.delay / 60) + '</b> min</div>';
-      $('sum').classList.remove('hide');
+      options.forEach(o => { o.from = from; });
+      S.options = options; pick(0);
+      const rt = S.route;
       msg('planMsg', 'From ' + from.label + ' to ' + to.label + (rt.truck ? '. Truck route, no tolls.' : '. Car route, no tolls.'));
       $('depart').disabled = false;
     } catch (e) { if (gen === S.gen) msg('planMsg', e.message, true); }
   };
+  // ---------- route options and map ----------
+  function clearOptions() { S.options = []; $('sum').classList.add('hide'); $('options').innerHTML = ''; $('map').innerHTML = ''; $('map').classList.add('hide'); }
+  function timeText(sec) { const min = Math.round(sec / 60); return Math.floor(min / 60) + 'h ' + (min % 60) + 'm'; }
+  function pick(i) {
+    const rt = S.options[i]; if (!rt) return;
+    S.route = rt;
+    $('sum').innerHTML = '<div><b>' + Math.round(rt.total / C.MI) + '</b> miles</div><div><b>' + timeText(rt.time) + '</b></div><div>Traffic delay <b>' + Math.round(rt.delay / 60) + '</b> min</div>';
+    $('sum').classList.remove('hide');
+    showOptions(i); drawMap(i);
+  }
+  function showOptions(sel) {
+    const box = $('options'); box.innerHTML = '';
+    if (S.options.length < 2) return;
+    S.options.forEach((o, i) => {
+      const b = document.createElement('button'); b.className = 'opt' + (i === sel ? ' sel' : '');
+      b.textContent = 'ABC'[i] + ': ' + timeText(o.time) + ', ' + Math.round(o.total / C.MI) + ' mi, delay ' + Math.round(o.delay / 60) + ' min' + (o.roads.length ? ' via ' + o.roads.join(', ') : '');
+      b.onclick = () => pick(i); box.appendChild(b);
+    });
+  }
+  function drawMap(sel) {
+    const el = $('map'); el.classList.remove('hide');
+    const w = el.clientWidth || 320, h = 240, v = C.mapView(S.options.map(o => o.pts), w, h);
+    const tiles = v.tiles.map(t => '<img alt="" onerror="this.remove()" style="left:' + t.left + 'px;top:' + t.top + 'px" src="https://api.tomtom.com/map/1/tile/basic/main/' +
+      t.z + '/' + t.x + '/' + t.y + '.png?key=' + encodeURIComponent(S.key) + '">').join('');
+    const order = v.paths.map((_, i) => i).sort((a, b) => (a === sel) - (b === sel)); // chosen route on top
+    const lines = order.map(i => '<polyline data-i="' + i + '" class="' + (i === sel ? 'sel' : '') + '" points="' + v.paths[i].join(' ') + '"/>').join('');
+    const dot = (p, color) => '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="6" fill="' + color + '"/>';
+    const main = v.paths[sel];
+    el.innerHTML = tiles + '<svg width="' + w + '" height="' + h + '">' + lines + dot(main[0], '#30a46c') + dot(main[main.length - 1], '#e5484d') + '</svg><span>\u00a9 TomTom</span>';
+  }
+  $('map').onclick = e => { const i = e.target && e.target.getAttribute && e.target.getAttribute('data-i'); if (i != null) pick(+i); };
   function getFix() {
     return new Promise((res, rej) => {
       if (!navigator.geolocation) return rej(new Error('No GPS available'));
@@ -281,7 +315,7 @@
     const gen = S.gen, p = S.pos;
     const heading = p.speed > 2 && p.heading >= 0 ? Math.round(p.heading) % 360 : null;
     try {
-      const rt = await calcRoute({ lat: p.lat, lon: p.lon }, S.route.dest, S.route.truck, heading);
+      const rt = await calcRoute({ lat: p.lat, lon: p.lon }, S.route.dest, S.route.truck, heading).then(list => list[0]);
       if (gen !== S.gen) return;
       S.gen++; // polls still running for the old route no longer count
       rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.reroutedAt = Date.now();
