@@ -78,14 +78,18 @@
   // Distance (m) from the vehicle to the nearest part of the incident that lies on the route
   // ahead, or null if the incident is not on the route ahead.
   function incidentAhead(geometry, ctx) {
-    const alongs = [];
     const coords = flatCoords(geometry);
-    for (const c of coords) {
-      const r = locate(ctx.pts, ctx.cum, { lat: c[1], lon: c[0] }, ctx.segFrom, ctx.segTo);
-      if (r.d <= ctx.tol) alongs.push(r.along);
-    }
+    const match = (from, to) => coords.map(c => locate(ctx.pts, ctx.cum, { lat: c[1], lon: c[0] }, from, to))
+      .filter(r => r.d <= ctx.tol).map(r => r.along);
+    const alongs = match(ctx.segFrom, ctx.segTo);
     // A crossing road only touches the route at one spot; require most of the incident to follow it.
-    if (ctx.minFrac && coords.length >= 3 && alongs.length / coords.length < ctx.minFrac) return null;
+    // Judged over a wider stretch than the look-ahead, so a long jam is not rejected for running past it.
+    if (ctx.minFrac && coords.length >= 3) {
+      const wide = match(segAt(ctx.cum, Math.max(0, ctx.cum[ctx.segFrom || 0] - 30000)), segAt(ctx.cum, ctx.cum[Math.min(ctx.cum.length - 1, ctx.segTo)] + 30000) + 1);
+      if (wide.length / coords.length < ctx.minFrac) return null;
+    }
+    // TomTom draws an incident line in the direction its traffic flows. Backwards along our route = the other side.
+    if (geometry && geometry.type === 'LineString' && alongs.length > 1 && alongs[alongs.length - 1] < alongs[0] - 30) return null;
     const ahead = alongs.filter(a => a >= ctx.alongPos - 100);
     if (!ahead.length) return null;
     if (alongs.some(a => a < ctx.alongPos)) return 0; // we are inside it
