@@ -6,6 +6,8 @@
   const TRUCK = { weightKg: 36287, heightM: 4.19, widthM: 2.6, lengthM: 22, maxKmh: 112, avoidTolls: true };
   const TOL_M = 100;          // how close an incident must be to the route
   const NEAR_M = 5 * C.MI;    // second, shorter warning at 5 miles
+  // Arrival: at the destination, or parked close to it.
+  const AT_M = 50, ZONE_M = 400, PARK_M = 25, PARK_MS = 20000, NO_REROUTE_M = 800;
 
   const $ = id => document.getElementById(id);
   const store = {
@@ -17,11 +19,12 @@
     key: store.get('ha_key', ''),
     routes: store.get('ha_routes', null),
     route: null, trip: false, alerts: new Map(),
-    along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0,
-    pollT: null, demoT: null, watchId: null, wake: null, polling: false, apiFail: 0
+    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0,
+    pollT: null, demoT: null, watchId: null, wake: null, polling: null, apiFail: 0,
+    gen: 0 // bumped on plan, depart, end trip and reroute; late replies from an older gen are dropped
   };
   if (!S.routes) { S.routes = []; store.set('ha_routes', S.routes); }
-  const defaults = { look: 50, poll: 180, voice: true, demo: false, demoSpeed: 30,
+  const defaults = { truck: true, look: 50, poll: 180, voice: true, demo: false, demoSpeed: 30,
     kinds: { crash: true, closure: true, lane: true, jam: true, stalled: true, hazard: true, work: false } };
   const cfg = Object.assign({}, defaults, store.get('ha_cfg', {}));
   cfg.kinds = Object.assign({}, defaults.kinds, cfg.kinds || {});
@@ -33,12 +36,13 @@
     S.routes.forEach((r, i) => { const o = document.createElement('option'); o.value = i; o.textContent = r.name; sel.appendChild(o); });
   }
   function loadCfgUi() {
-    $('key').value = S.key; $('look').value = cfg.look; $('poll').value = cfg.poll;
+    $('key').value = S.key; $('truck').checked = cfg.truck; $('look').value = cfg.look; $('poll').value = cfg.poll;
     $('voice').checked = cfg.voice; $('demo').checked = cfg.demo; $('demoSpeed').value = cfg.demoSpeed;
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.checked = !!cfg.kinds[k]; });
   }
   function readCfgUi() {
     cfg.look = Math.max(5, +$('look').value || 50); cfg.poll = Math.max(30, +$('poll').value || 180);
+    cfg.truck = $('truck').checked;
     cfg.voice = $('voice').checked; cfg.demo = $('demo').checked; cfg.demoSpeed = Math.max(1, +$('demoSpeed').value || 30);
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) cfg.kinds[k] = e.checked; });
     store.set('ha_cfg', cfg);
@@ -72,6 +76,11 @@
   };
   ['look', 'poll', 'voice', 'demo', 'demoSpeed'].forEach(id => $(id).addEventListener('change', readCfgUi));
   Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.addEventListener('change', readCfgUi); });
+  // A route planned for the other vehicle type must not be driven: make the user plan again.
+  $('truck').addEventListener('change', () => {
+    readCfgUi(); S.gen++; S.route = null; $('depart').disabled = true; $('sum').classList.add('hide');
+    msg('planMsg', 'Tap Plan route to use this setting.');
+  });
   $('testAlert').onclick = () => { unlockAudio(); raise({ kind: 'crash', title: 'Crash ahead', dist: '12 mi', text: 'Test only.', speak: 'Crash ahead in 12 miles. This is a test.', sys: true }, true); };
 
   function msg(id, t, err) { const e = $(id); e.textContent = t; e.className = 'msg' + (err ? ' err' : ''); }
@@ -92,19 +101,20 @@
     if (!r) throw new Error('Not found: ' + q);
     return { lat: r.position.lat, lon: r.position.lon, label: r.address.freeformAddress };
   }
-  async function calcRoute(o, d) {
+  async function calcRoute(o, d, truck) {
     let u = 'https://api.tomtom.com/routing/1/calculateRoute/' + o.lat + ',' + o.lon + ':' + d.lat + ',' + d.lon + '/json?key=' + encodeURIComponent(S.key) +
-      '&travelMode=truck&vehicleCommercial=true&routeType=fastest&traffic=true&computeTravelTimeFor=all' +
+      '&routeType=fastest&traffic=true&computeTravelTimeFor=all&instructionsType=text&language=en-US';
+    u += !truck ? '&travelMode=car' : '&travelMode=truck&vehicleCommercial=true' +
       '&vehicleWeight=' + TRUCK.weightKg + '&vehicleHeight=' + TRUCK.heightM + '&vehicleWidth=' + TRUCK.widthM +
-      '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh + '&instructionsType=text&language=en-US';
+      '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh;
     if (TRUCK.avoidTolls) u += '&avoid=tollRoads';
     const j = await api(u);
     const rt = j.routes && j.routes[0];
-    if (!rt) throw new Error('No truck route found');
+    if (!rt) throw new Error(truck ? 'No truck route found' : 'No route found');
     const pts = [];
     rt.legs.forEach(l => l.points.forEach(p => pts.push({ lat: p.latitude, lon: p.longitude })));
     const spans = C.buildRoadSpans(rt.guidance && rt.guidance.instructions, rt.summary.lengthInMeters);
-    return { pts, spans, cum: C.buildCum(pts), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
+    return { truck, pts, spans, cum: C.buildCum(pts), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
   }
   async function fetchIncidents(boxes) {
     const fields = '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,iconCategory},from,to,length,delay,roadNumbers,timeValidity}}}';
@@ -121,21 +131,25 @@
   // ---------- plan ----------
   $('plan').onclick = async () => {
     readCfgUi(); S.key = $('key').value.trim(); store.set('ha_key', S.key);
+    const gen = ++S.gen;
     $('depart').disabled = true; $('sum').classList.add('hide'); msg('planMsg', 'Planning...');
     try {
       const to = await geocode($('to').value.trim());
+      if (gen !== S.gen) return;
       let from;
       if ($('useGps').checked) {
         const p = await getFix(); from = { lat: p.lat, lon: p.lon, label: 'Current location' };
       } else from = await geocode($('from').value.trim());
-      const rt = await calcRoute(from, to);
+      if (gen !== S.gen) return;
+      const rt = await calcRoute(from, to, cfg.truck);
+      if (gen !== S.gen) return;
       rt.from = from; S.route = rt;
       const hrs = rt.time / 3600, h = Math.floor(hrs), m = Math.round((hrs - h) * 60);
       $('sum').innerHTML = '<div><b>' + Math.round(rt.total / C.MI) + '</b> miles</div><div><b>' + h + 'h ' + m + 'm</b></div><div>Traffic delay <b>' + Math.round(rt.delay / 60) + '</b> min</div>';
       $('sum').classList.remove('hide');
-      msg('planMsg', 'From ' + from.label + ' to ' + to.label + '. Truck route, no tolls.');
+      msg('planMsg', 'From ' + from.label + ' to ' + to.label + (rt.truck ? '. Truck route, no tolls.' : '. Car route, no tolls.'));
       $('depart').disabled = false;
-    } catch (e) { msg('planMsg', e.message, true); }
+    } catch (e) { if (gen === S.gen) msg('planMsg', e.message, true); }
   };
   function getFix() {
     return new Promise((res, rej) => {
@@ -166,7 +180,7 @@
   }
   function raise(a, forceShow) {
     const urgent = a.kind === 'crash' || a.kind === 'closure';
-    const cls = urgent ? 'red' : 'amb';
+    const cls = a.cls || 'org'; // hazards pass their delay colour; system messages are orange
     if (forceShow) { $('drive').classList.remove('hide'); $('setup').classList.add('hide'); }
     const b = $('banner'); b.className = cls; $('bTitle').textContent = a.title; $('bDist').textContent = a.dist || ''; $('bText').textContent = a.text;
     if (a.sys) S.sysUntil = Date.now() + 8000;
@@ -179,17 +193,21 @@
   $('depart').onclick = async () => {
     if (!S.route) return;
     readCfgUi(); unlockAudio();
+    const gen = ++S.gen; lastIncidents = []; clearPark();
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0;
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
     $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bDist').textContent = ''; $('bText').textContent = 'Watching the road with you.';
     speak('Trip started. Watching the road with you.');
-    try { if (navigator.wakeLock) S.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+    let wake = null;
+    try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+    if (gen !== S.gen) { try { if (wake) wake.release(); } catch (e) {} return; } // ended while waiting
+    S.wake = wake;
     if (cfg.demo) startDemo(); else startGps();
     poll(); S.pollT = setInterval(poll, cfg.poll * 1000);
   };
   $('end').onclick = endTrip;
   function endTrip() {
-    S.trip = false; clearInterval(S.pollT); clearInterval(S.demoT);
+    S.gen++; S.trip = false; clearPark(); clearInterval(S.pollT); clearInterval(S.demoT);
     if (S.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(S.watchId);
     S.watchId = null; try { if (S.wake) S.wake.release(); } catch (e) {} S.wake = null;
     try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
@@ -220,43 +238,74 @@
     S.pos = p; const rt = S.route;
     let r = C.locate(rt.pts, rt.cum, p, S.lastSeg - 30, C.segAt(rt.cum, S.along + 4000));
     if (r.d > 300) r = C.locate(rt.pts, rt.cum, p, 0, null);
-    if (r.d > 300) { S.offCount++; if (S.offCount >= 3) reroute(); } else { S.offCount = 0; S.lastSeg = r.seg; S.along = Math.max(r.along, 0); }
-    $('gps').textContent = p.demo ? 'DEMO position' : 'GPS ok' + (p.acc ? ' (' + Math.round(p.acc) + ' m)' : '');
+    if (r.d <= 300) { S.offCount = 0; S.lastSeg = r.seg; S.along = Math.max(r.along, 0); }
     const left = Math.max(0, rt.total - S.along);
+    const toDest = C.hav(p, rt.pts[rt.pts.length - 1]);
+    // Near the destination, leaving the route is normal (lots, docks, side entrances): don't reroute.
+    if (r.d > 300 && !(left < NO_REROUTE_M && toDest < NO_REROUTE_M)) { S.offCount++; if (S.offCount >= 3) reroute(); }
+    $('gps').textContent = p.demo ? 'DEMO position' : 'GPS ok' + (p.acc ? ' (' + Math.round(p.acc) + ' m)' : '');
     $('sLeft').textContent = Math.round(left / C.MI);
     const mins = rt.time * (left / rt.total) / 60; const eta = new Date(Date.now() + mins * 60000);
     $('sEta').textContent = eta.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     $('sSpd').textContent = p.speed != null && p.speed >= 0 ? Math.round(p.speed * 2.23694) : '--';
-    if (left < 400) { speak('You have arrived.'); endTrip(); }
+    if (checkArrival(p, left, toDest)) arrive();
     else evaluate();
+  }
+  // `left` is distance along the route, `toDest` is straight line. Both matter: a route can pass
+  // close to its destination long before it gets there.
+  function checkArrival(p, left, toDest) {
+    if (p.acc > 100) return false; // too rough to judge
+    const last = left < ZONE_M, close = left < 4 * ZONE_M;
+    if (close && toDest < AT_M) return true;
+    if (!((last && toDest < ZONE_M) || (close && toDest < 150))) { clearPark(); return false; }
+    if (!S.park || C.hav(p, S.park) > PARK_M) {
+      clearPark(); S.park = { lat: p.lat, lon: p.lon, t: Date.now() };
+      S.parkT = setTimeout(arrive, PARK_MS); // a parked phone may stop sending positions
+      return false;
+    }
+    return Date.now() - S.park.t >= PARK_MS;
+  }
+  function clearPark() { clearTimeout(S.parkT); S.parkT = null; S.park = null; }
+  function arrive() {
+    if (!S.trip) return;
+    endTrip(); // cancels speech, so speak afterwards
+    msg('planMsg', 'You have arrived. Trip ended.');
+    speak('You have arrived.');
   }
   async function reroute() {
     if (Date.now() - S.lastReroute < 120000 || !S.pos) return;
     S.lastReroute = Date.now(); S.offCount = 0;
+    const gen = S.gen;
     try {
-      const rt = await calcRoute({ lat: S.pos.lat, lon: S.pos.lon }, S.route.dest);
+      const rt = await calcRoute({ lat: S.pos.lat, lon: S.pos.lon }, S.route.dest, S.route.truck);
+      if (gen !== S.gen) return;
+      S.gen++; // polls still running for the old route no longer count
       rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.alerts = new Map();
-      $('banner').className = 'amb'; $('bTitle').textContent = 'Rerouted'; $('bDist').textContent = ''; $('bText').textContent = 'New truck route calculated.'; S.sysUntil = Date.now() + 8000;
+      $('banner').className = 'yel'; $('bTitle').textContent = 'Rerouted'; $('bDist').textContent = ''; $('bText').textContent = 'New route calculated.'; S.sysUntil = Date.now() + 8000;
       speak('Rerouted.'); poll();
-    } catch (e) { $('chk').textContent = 'Reroute failed: ' + e.message; }
+    } catch (e) { if (gen === S.gen) $('chk').textContent = 'Reroute failed: ' + e.message; }
   }
 
   // ---------- incident polling ----------
   let lastIncidents = [];
   async function poll() {
-    if (!S.trip || S.polling) return; S.polling = true;
+    const gen = S.gen;
+    if (!S.trip || S.polling === gen) return; S.polling = gen;
     try {
       const rt = S.route, to = S.along + (cfg.look + 5) * C.MI;
       const boxes = C.chunkBoxes(rt.pts, rt.cum, S.along, to);
-      lastIncidents = await fetchIncidents(boxes);
+      const found = await fetchIncidents(boxes);
+      if (gen !== S.gen) return;
+      lastIncidents = found;
       const live = new Set(lastIncidents.map(i => i.id));
       for (const id of [...S.alerts.keys()]) if (!live.has(id)) S.alerts.delete(id); // cleared upstream: forget it
       S.apiFail = 0; $('chk').textContent = 'Checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       evaluate();
     } catch (e) {
+      if (gen !== S.gen) return;
       S.apiFail++; $('chk').textContent = 'Alerts offline: ' + e.message;
       if (S.apiFail === 2) raise({ kind: 'other', title: 'Alerts offline', text: e.message, speak: 'Traffic alerts are offline.', sys: true });
-    } finally { S.polling = false; }
+    } finally { if (S.polling === gen) S.polling = null; }
   }
   function evaluate() {
     if (!S.trip || !S.route) return;
@@ -278,15 +327,16 @@
       ahead.push({ inc, d });
     }
     ahead.sort((a, b) => a.d - b.d);
+    C.linkCauses(ahead, ctx);
     for (const { inc, d } of ahead) {
       const st = S.alerts.get(inc.id) || { seen: false, near: false };
       const urgent = inc.kind === 'crash' || inc.kind === 'closure';
       if (!st.seen) {
         st.seen = true; if (d <= NEAR_M) st.near = true;
-        raise({ kind: inc.kind, title: inc.label + ' ahead', text: '', speak: C.say(inc, d) });
+        raise({ cls: C.severity(inc), kind: inc.kind, title: inc.label + ' ahead', text: '', speak: C.say(inc, d) });
       } else if (!st.near && d <= NEAR_M) {
         st.near = true;
-        raise({ kind: inc.kind, title: inc.label + ' ahead', text: '', speak: C.say(inc, d) });
+        raise({ cls: C.severity(inc), kind: inc.kind, title: inc.label + ' ahead', text: '', speak: C.say(inc, d) });
       }
       S.alerts.set(inc.id, st);
     }
@@ -294,8 +344,8 @@
     const box = $('ahead'); box.innerHTML = '';
     if (!ahead.length) { const e = document.createElement('div'); e.className = 'it'; e.textContent = 'Nothing reported on your route for the next ' + cfg.look + ' miles.'; box.appendChild(e); }
     ahead.slice(0, 6).forEach(({ inc, d }) => {
-      const row = document.createElement('div'); row.className = 'it ' + ((inc.kind === 'crash' || inc.kind === 'closure') ? 'red' : 'amb');
-      const k = document.createElement('span'); k.className = 'k'; const dm = C.delayText(inc.delaySec).replace('about ', '~').replace(' minutes', ' min').replace(' minute', ' min'); k.textContent = inc.label + (inc.road ? ' ' + inc.road : '') + (dm ? ' (' + dm + ')' : '');
+      const row = document.createElement('div'); row.className = 'it ' + C.severity(inc);
+      const k = document.createElement('span'); k.className = 'k'; const dm = C.delayText(inc.delaySec).replace('about ', '~').replace(' minutes', ' min').replace(' minute', ' min'); const why = C.causeText(inc); k.textContent = inc.label + (why ? ', ' + why : '') + (inc.road ? ' ' + inc.road : '') + (dm ? ' (' + dm + ')' : '');
       const m = document.createElement('span'); m.textContent = fmtMi(d);
       row.appendChild(k); row.appendChild(m); box.appendChild(row);
     });
@@ -309,11 +359,11 @@
       $('bText').textContent = 'Nothing reported for the next ' + cfg.look + ' miles.'; return;
     }
     const { inc, d } = ahead[0];
-    b.className = (inc.kind === 'crash' || inc.kind === 'closure') ? 'red' : 'amb';
+    b.className = C.severity(inc);
     $('bTitle').textContent = inc.label + ' ahead';
     $('bDist').textContent = fmtMi(d);
     const dt = C.delayText(inc.delaySec);
-    $('bText').textContent = [dt ? 'Delay ' + dt : '', inc.road].filter(Boolean).join('  |  ');
+    $('bText').textContent = [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road].filter(Boolean).join('  |  ');
   }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
