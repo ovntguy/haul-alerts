@@ -9,37 +9,47 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon.svg">
 <style>
-:root{--bg:#0b0f14;--card:#151b23;--line:#263040;--txt:#eef2f7;--dim:#93a1b5;--red:#e5484d;--org:#ff7a1a;--yel:#ffd60a;--grn:#30a46c;--blu:#3b82f6}
+:root{--bg:#0b0f14;--card:#151b23;--line:#263040;--txt:#eef2f7;--dim:#93a1b5;--red:#e5484d;--org:#ff7a1a;--yel:#ffd60a;--grn:#30a46c;--blu:#3b82f6;--edge:#5f7089;--pri:#2563eb;--go:#1c7a4c;--stop:#c5313a}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-h1,label,summary,button,option,.chk,#bTitle,::placeholder,label+select{text-transform:capitalize}
+h1,label,summary,button,option,.chk,.grp,#bTitle,::placeholder,label+select{text-transform:capitalize}
 body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .wrap{max-width:560px;margin:0 auto;padding:14px}
 h1{font-size:22px;margin:6px 0 2px}
 .sub{color:var(--dim);font-size:14px;margin-bottom:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
 label{display:block;font-size:13px;color:var(--dim);margin:10px 0 4px}
-input[type=text],input[type=password],input[type=number],select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0e141b;color:var(--txt);font-family:inherit;font-size:16px}
+input[type=text],input[type=password],input[type=number],select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--edge);background:#0e141b;color:var(--txt);font-family:inherit;font-size:16px}
 label[for=saved]{font-size:16px;color:var(--txt)}
 label[for=from],label[for=to]{font-size:20px;font-weight:700;color:var(--txt)}
+::placeholder{color:var(--dim);opacity:1}
+:focus-visible{outline:3px solid #9cc2ff;outline-offset:2px}
 button{font:inherit;border:0;border-radius:12px;padding:13px 16px;background:#243044;color:var(--txt);cursor:pointer}
-button.pri{background:var(--blu);font-weight:600}
-button.go{background:var(--grn);font-weight:700;font-size:22px;width:100%;padding:20px}
-button.stop{background:var(--red);font-weight:700}
+button.pri{background:var(--pri);font-weight:700;font-size:18px;width:100%;margin-top:8px;padding:15px 16px}
+button.go{background:var(--go);font-weight:700;font-size:22px;width:100%;padding:20px}
+button.stop{background:var(--stop);font-weight:700}
+/* a planned route keeps DEPART in view while its options and map are looked over */
+#depart:not(:disabled){position:sticky;bottom:max(10px,env(safe-area-inset-bottom));z-index:2;box-shadow:0 6px 24px #000c}
 button:disabled{opacity:.4}
 .hist{border:1px solid var(--line);border-radius:10px;margin-top:4px;overflow:hidden}
 .hist button{display:block;width:100%;text-align:left;text-transform:none;border-radius:0;border-bottom:1px solid var(--line)}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .row>*{flex:1}
-.chk{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:16px;color:var(--txt)}
-.chk input{width:22px;height:22px}
-.msg{font-size:14px;color:var(--dim);margin-top:8px;min-height:20px}
+.chk{display:flex;align-items:center;gap:12px;min-height:48px;margin:0;font-size:16px;color:var(--txt);cursor:pointer}
+.chk input{flex:none;width:24px;height:24px;margin:0}
+.grp{font-size:16px;margin:20px 0 4px}
+.hint{font-size:14px;color:var(--dim);margin:4px 0 0}
+.msg{font-size:14px;color:var(--dim);margin-top:8px;scroll-margin-top:10px}
+.msg:empty{margin:0}
 .msg.err{color:#ff8a8e}
 .sum{display:flex;gap:14px;flex-wrap:wrap;font-size:15px}
 .sum b{font-size:20px}
-details summary{cursor:pointer;font-weight:600}
+details summary{cursor:pointer;font-weight:600;padding:12px 0}
+.card>details{margin:-10px 0}
+.card>details[open]{margin-bottom:0}
+#keyState{float:right;color:var(--dim);font-weight:400}
 #guide{font-size:15px}
-#guide details{border-top:1px solid var(--line);padding:12px 0}
+#guide details{border-top:1px solid var(--line)}
 #guide details summary{font-size:16px}
 #guide ol{padding-left:22px}
 #guide li{margin:6px 0}
@@ -56,7 +66,7 @@ details summary{cursor:pointer;font-weight:600}
 #map span{position:absolute;right:4px;bottom:2px;font-size:11px;color:#222;background:#ffffffcc;padding:0 4px;border-radius:3px}
 .hide{display:none!important}
 /* drive screen */
-#drive{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
+#drive{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
 #bar{display:flex;justify-content:space-between;font-size:14px;color:var(--dim);padding:8px 2px}
 #banner{border-radius:18px;padding:20px;margin:6px 0;background:#10161e;border:3px solid var(--line);min-height:180px;display:flex;flex-direction:column;justify-content:center}
 #banner.red{background:#3a0f12;border-color:var(--red)}
@@ -65,14 +75,33 @@ details summary{cursor:pointer;font-weight:600}
 #banner.ok{border-color:var(--grn)}
 #bTitle{font-size:34px;font-weight:800;line-height:1.1}
 #bDist{font-size:64px;font-weight:800;line-height:1.05;margin-top:6px}
-#bText{font-size:20px;margin-top:8px;color:var(--dim)}
+#bText{font-size:21px;margin-top:8px;color:#dbe2ec}
+#bWorst{font-size:20px;font-weight:700;margin-top:10px}
+#bWorst.red{color:#ff9a9d}#bWorst.org{color:#ff9a52}
+#bWarn{order:-1;align-self:flex-start;background:var(--org);color:#1a0d00;font-size:18px;font-weight:700;border-radius:8px;padding:4px 10px;margin-bottom:10px}
+#bDist:empty,#bText:empty,#bWorst:empty,#bWarn:empty{display:none}
+#demoTag{background:#eef2f7;color:#0b0f14;font-size:20px;font-weight:800;text-align:center;border-radius:10px;padding:6px}
 #ahead{flex:1;overflow:auto;margin:6px 0}
 .it{display:flex;justify-content:space-between;gap:10px;padding:12px 6px;border-bottom:1px solid var(--line);font-size:18px}
 .it .k{font-weight:700}
+.it span+span{white-space:nowrap}
+.it.note{color:var(--dim);font-size:16px}
 .it.red .k{color:#ff8a8e}.it.org .k{color:var(--org)}.it.yel .k{color:var(--yel)}
 #stats{display:flex;justify-content:space-around;text-align:center;padding:8px 0}
 #stats b{display:block;font-size:30px}
-#stats span{font-size:13px;color:var(--dim)}
+#stats span{font-size:14px;color:var(--dim)}
+/* phone on its side: hazard left, full list right, so nothing farther on is hidden */
+@media (orientation:landscape) and (max-height:560px){
+#drive{display:grid;grid-template:auto auto minmax(0,1fr) auto/minmax(0,1fr) minmax(0,1fr);column-gap:12px}
+#bar,#demoTag{grid-column:1/3}
+#bar{padding:4px 2px}
+#banner{grid-row:3;min-height:0;margin:4px 0;padding:10px 16px;overflow:auto;justify-content:safe center}
+#ahead{grid-row:3;margin:4px 0}
+#stats{grid-row:4;padding:4px 0 0}
+#end{grid-row:4;align-self:center}
+#bTitle{font-size:30px}#bDist{font-size:52px;margin-top:2px}#bText,#bWorst{font-size:19px;margin-top:4px}#bWarn{font-size:16px;margin-bottom:4px}
+.it{padding:9px 6px}
+}
 </style>
 </head>
 <body>
@@ -82,29 +111,29 @@ details summary{cursor:pointer;font-weight:600}
   <div class="sub">Your route with spoken alerts for crashes, closures and lane closures ahead.</div>
 
   <div class="card">
-    <label for="key">TomTom API key</label>
-    <input id="key" type="password" autocomplete="off" placeholder="Paste key (stored on this phone only)">
-    <div class="row"><button id="saveKey">Save key</button><button id="testKey">Test key</button></div>
-    <div class="msg" id="keyMsg"></div>
+    <details id="keyBox" open>
+      <summary>TomTom API Key <span id="keyState"></span></summary>
+      <label for="key">Key</label>
+      <input id="key" type="password" autocomplete="off" placeholder="Paste key (stored on this phone only)">
+      <div class="row"><button id="saveKey">Save key</button><button id="testKey">Test key</button></div>
+      <div class="msg" id="keyMsg" role="status"></div>
+    </details>
   </div>
 
   <div class="card">
     <label for="saved">Saved routes</label>
     <select id="saved"></select>
+    <div class="row"><button id="save">Save route</button><button id="del">Delete</button></div>
     <label for="from">From</label>
     <input id="from" type="text" autocomplete="off" placeholder="Address or city">
     <div id="fromHist" class="hist hide"></div>
-    <div class="chk"><input id="useGps" type="checkbox" checked><span>Start from my current location</span></div>
+    <label class="chk"><input id="useGps" type="checkbox" checked><span>Start from my current location</span></label>
     <label for="to">To</label>
     <input id="to" type="text" autocomplete="off" placeholder="Address or city">
     <div id="toHist" class="hist hide"></div>
-    <div class="chk"><input id="truck" type="checkbox" checked><span>Tractor Trailer Routing</span></div>
-    <div class="row">
-      <button class="pri" id="plan">Plan route</button>
-      <button id="save">Save route</button>
-      <button id="del">Delete</button>
-    </div>
-    <div class="msg" id="planMsg"></div>
+    <label class="chk"><input id="truck" type="checkbox" checked><span>Tractor Trailer Routing</span></label>
+    <button class="pri" id="plan">Plan route</button>
+    <div class="msg" id="planMsg" role="status"></div>
     <div class="sum hide" id="sum"></div>
     <div id="options"></div>
     <div id="map" class="hide"></div>
@@ -113,29 +142,32 @@ details summary{cursor:pointer;font-weight:600}
   <button class="go" id="depart" disabled>DEPART</button>
 
   <div class="card">
-    <details>
+    <details id="settings">
       <summary>Settings</summary>
       <label for="look">Alert distance ahead (miles)</label>
       <input id="look" type="number" min="5" max="150" value="50">
       <label for="poll">Check every (seconds)</label>
       <input id="poll" type="number" min="30" max="300" value="180">
-      <div class="chk"><input id="k_crash" type="checkbox" checked><span>Crashes</span></div>
-      <div class="chk"><input id="k_closure" type="checkbox" checked><span>Road closed</span></div>
-      <div class="chk"><input id="k_lane" type="checkbox" checked><span>Lane closures</span></div>
-      <div class="chk"><input id="k_jam" type="checkbox" checked><span>Heavy traffic jams</span></div>
-      <div class="chk"><input id="k_stalled" type="checkbox" checked><span>Broken down vehicles</span></div>
-      <div class="chk"><input id="k_hazard" type="checkbox" checked><span>Ice, flooding, fog, wind, dangerous conditions</span></div>
-      <div class="chk"><input id="k_work" type="checkbox"><span>All road work</span></div>
-      <div class="chk"><input id="voice" type="checkbox" checked><span>Spoken alerts</span></div>
-      <label>Route settings</label>
-      <div class="chk"><input id="avoidTolls" type="checkbox" checked><span>Avoid Toll Roads</span></div>
-      <div class="chk"><input id="avoidUnpaved" type="checkbox" checked><span>Avoid Unpaved Roads</span></div>
-      <div class="chk"><input id="avoidFerries" type="checkbox" checked><span>Avoid Ferries</span></div>
-      <div class="msg">Tractor Trailer Routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Save route keeps these settings with the route.</div>
-      <div class="chk"><input id="demo" type="checkbox"><span>Demo drive (simulate movement, for testing)</span></div>
+      <h2 class="grp">Alert me about</h2>
+      <label class="chk"><input id="k_crash" type="checkbox" checked><span>Crashes</span></label>
+      <label class="chk"><input id="k_closure" type="checkbox" checked><span>Road closed</span></label>
+      <label class="chk"><input id="k_lane" type="checkbox" checked><span>Lane closures</span></label>
+      <label class="chk"><input id="k_jam" type="checkbox" checked><span>Heavy traffic jams</span></label>
+      <label class="chk"><input id="k_stalled" type="checkbox" checked><span>Broken down vehicles</span></label>
+      <label class="chk"><input id="k_hazard" type="checkbox" checked><span>Ice, flooding, fog, wind, dangerous conditions</span></label>
+      <label class="chk"><input id="k_work" type="checkbox"><span>All road work</span></label>
+      <h2 class="grp">Sound</h2>
+      <label class="chk"><input id="voice" type="checkbox" checked><span>Spoken alerts</span></label>
+      <div class="row"><button id="testAlert">Test alert sound and voice</button></div>
+      <h2 class="grp">Keep routes off</h2>
+      <label class="chk"><input id="avoidTolls" type="checkbox" checked><span>Avoid Toll Roads</span></label>
+      <label class="chk"><input id="avoidUnpaved" type="checkbox" checked><span>Avoid Unpaved Roads</span></label>
+      <label class="chk"><input id="avoidFerries" type="checkbox" checked><span>Avoid Ferries</span></label>
+      <p class="hint">Tractor Trailer Routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Save route keeps these settings with the route.</p>
+      <h2 class="grp">Testing</h2>
+      <label class="chk"><input id="demo" type="checkbox"><span>Demo drive (simulate movement, for testing)</span></label>
       <label for="demoSpeed">Demo speed (x real time)</label>
       <input id="demoSpeed" type="number" min="1" max="200" value="30">
-      <div class="row"><button id="testAlert">Test alert sound and voice</button></div>
     </details>
   </div>
   <div class="card">
@@ -143,37 +175,40 @@ details summary{cursor:pointer;font-weight:600}
       <summary>User Guide</summary>
       <p>Haul Alerts watches your planned route and speaks up about crashes, closures and delays ahead. It does not give turn-by-turn directions, so use your usual navigation alongside it.</p>
         <details><summary>Set up once</summary>
-          <ol><li>Add Haul Alerts to your home screen.</li><li>Paste your TomTom API key and tap <b>Save Key</b>. It is stored only on this phone.</li><li>Tap <b>Test Key</b>. You should see "Key works".</li><li>Allow location when your phone asks.</li><li>Under <b>Settings</b>, tap <b>Test Alert Sound And Voice</b> and set your volume.</li></ol>
+          <ol><li>Add Haul Alerts to your home screen.</li><li>Open <b>TomTom API Key</b>, paste your key and tap <b>Save Key</b>. It is stored only on this phone, and the box stays closed after that.</li><li>Tap <b>Test Key</b>. You should see "Key works".</li><li>Allow location when your phone asks.</li><li>Under <b>Settings</b>, tap <b>Test Alert Sound And Voice</b> and set your volume.</li></ol>
           <p><b>Getting updates:</b> open the app once while online, wait a few seconds, close it fully, then open it again.</p>
         </details>
         <details><summary>Plan a route</summary>
-          <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li>Leave <b>Tractor Trailer Routing</b> on for the truck. Turn it off for a car route.</li><li>Tap <b>Plan Route</b>.</li><li>If you see options A, B and C, tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>.</li></ol>
+          <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li>Leave <b>Tractor Trailer Routing</b> on for the truck. Turn it off for a car route.</li><li>Tap <b>Plan Route</b>.</li><li>If you see options A, B and C, tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>. It stays at the bottom of the screen while you look at the options.</li></ol>
           <p>If you change an address, the vehicle or an Avoid setting, tap <b>Plan Route</b> again before you depart.</p>
           <p><b>Recent addresses:</b> tap From or To to see the last 4 addresses you typed there, then tap one to use it.</p>
           <p><b>Example:</b> you are parked in Nashville and heading to Atlanta. Type "Atlanta, GA" in To, tap <b>Plan Route</b>, pick an option and tap <b>DEPART</b>.</p>
         </details>
         <details><summary>Saved routes</summary>
           <p>A saved route keeps its addresses and its own settings: vehicle, Avoid settings, alert distance, check interval, spoken alerts and hazard types.</p>
-          <dl><dt>Save</dt><dd>Fill in the addresses and settings, tap <b>Save Route</b> and name it.</dd><dt>Use</dt><dd>Pick it under <b>Saved Routes</b>, then tap <b>Plan Route</b>.</dd><dt>Change</dt><dd>Pick it, make the change, tap <b>Save Route</b>, keep the same name and confirm.</dd><dt>Undo unsaved changes</dt><dd>Pick <b>None</b>, then pick the route again.</dd><dt>Delete</dt><dd>Pick it, tap <b>Delete</b> and confirm.</dd><dt>Start fresh</dt><dd>Pick <b>None</b>. Addresses clear and all settings return to their defaults.</dd></dl>
+          <dl><dt>Save</dt><dd>Fill in the addresses and settings, tap <b>Save Route</b> and name it.</dd><dt>Use</dt><dd>Pick it under <b>Saved Routes</b>, then tap <b>Plan Route</b>.</dd><dt>Change</dt><dd>Pick it, make the change, tap <b>Save Route</b>, keep the same name and confirm.</dd><dt>Undo unsaved changes</dt><dd>Pick <b>None</b>, then pick the route again.</dd><dt>Delete</dt><dd>Pick it, tap <b>Delete</b> and confirm.</dd><dt>Start fresh</dt><dd>Pick <b>None</b>. Addresses clear and all settings return to their defaults, with Demo Drive off.</dd></dl>
           <p><b>Where it starts:</b> from its saved From address. Tick <b>Start From My Current Location</b> after picking it to start from where you are.</p>
           <p><b>Example: a route that starts wherever you are.</b> Pick <b>None</b> and type "Dallas, TX" in To. Tap <b>Save Route</b> before you plan, while From is still empty. Name it "To Dallas".</p>
           <p><b>Example: allow tolls on one route only.</b> Pick the route and turn off <b>Avoid Toll Roads</b> in Settings. Tap <b>Save Route</b>, keep the same name and confirm. Your other routes still avoid tolls.</p>
           <p>The app opens on the first saved route in your list. Changes you did not save are lost when you reopen it.</p>
         </details>
         <details><summary>Settings explained</summary>
-          <dl><dt>Alert Distance Ahead (50 miles)</dt><dd>How far up the route to look for hazards.</dd><dt>Check Every (180 seconds)</dt><dd>How often to check traffic. Shorter uses more of your TomTom limit.</dd><dt>Hazard types (on)</dt><dd>Alerts for each type. Heavy Traffic Jams covers larger jams, or any jam with a delay of 3 minutes or more.</dd><dt>All Road Work (off)</dt><dd>Every work zone. Turning it on can mean many alerts.</dd><dt>Spoken Alerts (on)</dt><dd>Reads alerts aloud. The chime and screen still work when it is off.</dd><dt>Avoid Toll Roads, Unpaved Roads, Ferries (on)</dt><dd>Keeps routes off them where possible. If the only practical route uses one, you see a WARNING when you plan.</dd><dt>Demo Drive (off)</dt><dd>Pretends to drive the route, for testing. Turn it off before a real trip.</dd></dl>
+          <dl><dt>Alert Distance Ahead (50 miles)</dt><dd>How far up the route to look for hazards.</dd><dt>Check Every (180 seconds)</dt><dd>How often to check traffic. Shorter uses more of your TomTom limit.</dd><dt>Hazard types (on)</dt><dd>Alerts for each type. Heavy Traffic Jams covers larger jams, or any jam with a delay of 3 minutes or more.</dd><dt>All Road Work (off)</dt><dd>Every work zone. Turning it on can mean many alerts.</dd><dt>Spoken Alerts (on)</dt><dd>Reads alerts aloud. The chime and screen still work when it is off.</dd><dt>Avoid Toll Roads, Unpaved Roads, Ferries (on)</dt><dd>Keeps routes off them where possible. If the only practical route uses one, you see a WARNING when you plan.</dd><dt>Demo Drive (off)</dt><dd>Pretends to drive the route, for testing. DEMO DRIVE shows on the drive screen. It turns off when you reopen the app.</dd></dl>
           <p><b>Truck size is fixed</b> at 13 ft 9 in high, 80,000 lb and 70 mph. If your load is taller or heavier, check clearances and limits yourself.</p>
         </details>
         <details><summary>While you drive</summary>
           <p>Mount the phone and keep the app open on screen. It cannot be relied on to alert you while the screen is off or another app is in front.</p>
           <p><b>Alerts:</b> you hear each hazard when it first comes within your alert distance, and again at 5 miles. Several at once are read nearest first.</p>
           <p><b>Example:</b> "Traffic jam ahead in 12 miles, due to a crash. Delay about 18 minutes." The same jam is announced again at 5 miles.</p>
+          <p><b>Worst ahead:</b> the large alert is the nearest hazard. If a more serious one is farther on, it shows under it, such as "Worst ahead: Road Closed, 30 mi".</p>
+          <p><b>If the app cannot watch the road,</b> it says so once: "Location lost", "Off route" or "Traffic alerts are offline". It speaks again when it is working. With Spoken Alerts off, you get a chime when it stops.</p>
+          <p><b>Phone on its side:</b> the nearest hazard is on the left and the full list is on the right.</p>
           <dl><dt>Red</dt><dd>Road closed, or a delay over 30 minutes.</dd><dt>Orange</dt><dd>Delay of 10 to 30 minutes, or a crash with no delay reported. Also app warnings such as No GPS.</dd><dt>Yellow</dt><dd>Delay under 10 minutes, or none reported.</dd><dt>Green</dt><dd>Trip started, or route clear.</dd></dl>
-          <p><b>Rerouting:</b> if you leave the planned route, the app gets a new one without speaking. It does not reroute you around delays while you are still on the route.</p>
+          <p><b>Rerouting:</b> if you leave the planned route, the app gets a new one without speaking. It speaks only if that fails. It does not reroute you around delays while you are still on the route.</p>
           <p><b>Arriving:</b> the trip ends by itself at your destination, or after you park close to it for about a minute. Tap <b>End Trip</b> to stop sooner.</p>
         </details>
         <details><summary>Messages and what to do</summary>
-          <dl><dt>Route clear</dt><dd>Nothing reported within your alert distance. Stay alert, since not every hazard is reported.</dd><dt>Checking route</dt><dd>Waiting for the first traffic check.</dd><dt>Waiting for GPS</dt><dd>Finding your position. It needs a clear view of the sky.</dd><dt>No GPS</dt><dd>Your position stopped updating. Once parked, check that location is allowed for the app.</dd><dt>Alerts offline</dt><dd>Traffic could not be checked, usually because of weak signal. The app keeps trying.</dd><dt>Rerouting</dt><dd>Getting a new route.</dd><dt>Off route</dt><dd>You have no new route yet, so hazards on your current road are not checked. The app tries again by itself.</dd><dt>Key rejected</dt><dd>Paste the key again and tap <b>Test Key</b>.</dd><dt>Too many requests</dt><dd>You may have hit your TomTom limit. Raise <b>Check Every</b>, or try again later.</dd><dt>Not found</dt><dd>Add the city and state to the address, such as "Dallas, TX".</dd></dl>
+          <dl><dt>Route clear</dt><dd>Nothing reported within your alert distance. Stay alert, since not every hazard is reported.</dd><dt>Checking route</dt><dd>Waiting for the first traffic check.</dd><dt>Waiting for GPS</dt><dd>Finding your position. It needs a clear view of the sky.</dd><dt>No GPS</dt><dd>Your position stopped updating. Once parked, check that location is allowed for the app.</dd><dt>Alerts offline</dt><dd>Traffic could not be checked, usually because of weak signal. The app keeps trying. Hazards already found stay on screen with the time of the last check.</dd><dt>Rerouting</dt><dd>Getting a new route.</dd><dt>Off route</dt><dd>You have no new route yet, so hazards on your current road are not checked. The app tries again by itself.</dd><dt>Key rejected</dt><dd>Paste the key again and tap <b>Test Key</b>.</dd><dt>Too many requests</dt><dd>You may have hit your TomTom limit. Raise <b>Check Every</b>, or try again later.</dd><dt>Not found</dt><dd>Add the city and state to the address, such as "Dallas, TX".</dd></dl>
         </details>
     </details>
   </div>
@@ -182,7 +217,8 @@ details summary{cursor:pointer;font-weight:600}
 
 <div id="drive" class="hide">
   <div id="bar"><span id="gps">GPS...</span><span id="chk">Checking...</span></div>
-  <div id="banner" class="ok"><div id="bTitle">Route active</div><div id="bDist"></div><div id="bText">Watching the road with you.</div></div>
+  <div id="demoTag" class="hide">DEMO DRIVE: not your real position</div>
+  <div id="banner" class="ok"><div id="bWarn"></div><div id="bTitle">Route active</div><div id="bDist"></div><div id="bText">Watching the road with you.</div><div id="bWorst"></div></div>
   <div id="ahead"></div>
   <div id="stats">
     <div><b id="sLeft">--</b><span>miles left</span></div>

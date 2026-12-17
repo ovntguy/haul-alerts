@@ -14,6 +14,7 @@
   const AT_M = 50, ZONE_M = 400, PARK_M = 25, PARK_MS = 60000, NO_REROUTE_M = 800;
   const PARK_ZONE_M = 200, FETCH_MS = 20000;
   const REROUTE_GAP_MS = 60000; // at most one new route a minute
+  const RETRY_MS = 20000;
   const FIX_MS = 60000, FIX_STOPPED_MS = 300000; // position too old; a stopped phone may send none for a while
 
   const $ = id => document.getElementById(id);
@@ -26,8 +27,8 @@
     key: store.get('ha_key', ''),
     routes: store.get('ha_routes', null),
     route: null, options: [], trip: false, alerts: new Map(),
-    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0, lastOk: 0, planned: null, off: false, rerouting: false, tripNo: 0, typed: {},
-    fixAt: 0, gpsFail: false, fixT: null,
+    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0, lastOk: 0, planned: null, off: false, rerouting: false, rerouteFail: false, tripNo: 0, typed: {},
+    fixAt: 0, gpsFail: false, gpsDenied: false, fixT: null, warned: new Set(),
     pollT: null, demoT: null, watchId: null, wake: null, polling: null, apiFail: 0,
     gen: 0 // bumped on plan, depart, end trip and reroute; late replies from an older gen are dropped
   };
@@ -37,6 +38,7 @@
   const cfg = Object.assign({}, defaults, store.get('ha_cfg', {}));
   cfg.kinds = Object.assign({}, defaults.kinds, cfg.kinds || {});
   cfg.avoid = Object.assign({}, defaults.avoid, cfg.avoid || {});
+  cfg.demo = false; // a demo never carries over to the next time the app is opened
   // Saved with each route. The demo settings are left out so a real trip can never start as a demo.
   const ROUTE_SETTINGS = ['truck', 'avoid', 'look', 'poll', 'voice', 'kinds'];
 
@@ -61,7 +63,7 @@
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) cfg.kinds[k] = e.checked; });
     store.set('ha_cfg', cfg);
   }
-  $('key').value = S.key; fillSaved(); loadCfgUi(); if (S.routes.length) selectSaved(0);
+  $('key').value = S.key; $('keyBox').open = !S.key; keyState(); fillSaved(); loadCfgUi(); if (S.routes.length) selectSaved(0);
 
   function selectSaved(i) {
     const r = S.routes[i];
@@ -73,6 +75,7 @@
     const set = JSON.parse(JSON.stringify(Object.assign({}, defaults, r && r.set)));
     cfg.gps = !(r && r.from); // a saved From address is the start; without one, use the current location
     for (const k of ROUTE_SETTINGS) if (set[k] !== undefined) cfg[k] = k === 'kinds' || k === 'avoid' ? Object.assign({}, defaults[k], set[k]) : set[k];
+    if (!r) { cfg.demo = defaults.demo; cfg.demoSpeed = defaults.demoSpeed; }
     store.set('ha_cfg', cfg); loadCfgUi();
   }
   $('saved').onchange = () => { const v = $('saved').value; selectSaved(v === '' ? -1 : +v); invalidatePlan(); };
@@ -132,11 +135,13 @@
     if (!confirm('Delete saved route "' + S.routes[+v].name + '"?')) return;
     S.routes.splice(+v, 1); store.set('ha_routes', S.routes); fillSaved(); selectSaved(-1); invalidatePlan();
   };
-  $('saveKey').onclick = () => { S.key = $('key').value.trim(); store.set('ha_key', S.key); msg('keyMsg', S.key ? 'Key saved on this device.' : 'Key cleared.'); };
+  function saveKey() { S.key = $('key').value.trim(); store.set('ha_key', S.key); keyState(); }
+  function keyState() { $('keyState').textContent = S.key ? 'Saved' : 'Needed'; }
+  $('saveKey').onclick = () => { saveKey(); msg('keyMsg', S.key ? 'Key saved on this device.' : 'Key cleared.'); };
   $('testKey').onclick = async () => {
-    S.key = $('key').value.trim(); store.set('ha_key', S.key);
+    saveKey(); msg('keyMsg', 'Testing...');
     try { const g = await geocode('Birmingham, AL'); msg('keyMsg', 'Key works: found ' + g.label); }
-    catch (e) { msg('keyMsg', 'Key test failed: ' + e.message, true); }
+    catch (e) { msg('keyMsg', 'Key test failed: ' + explain(e), true); }
   };
   ['look', 'poll', 'voice'].forEach(id => $(id).addEventListener('change', settingChanged));
   ['demo', 'demoSpeed'].forEach(id => $(id).addEventListener('change', readCfgUi));
@@ -145,9 +150,19 @@
   $('truck').addEventListener('change', () => {
     settingChanged(); invalidatePlan('Tap Plan route to use this setting.');
   });
-  $('testAlert').onclick = () => { unlockAudio(); raise({ kind: 'crash', title: 'Crash ahead', dist: '12 mi', text: 'Test only.', speak: 'Crash ahead in 12 miles. This is a test.', sys: true }, true); };
+  $('testAlert').onclick = () => { unlockAudio(); raise({ kind: 'crash', title: 'Crash ahead', dist: '12 mi', text: 'Test only.', speak: 'Crash ahead in 12 miles. This is a test.' }); };
 
   function msg(id, t, err) { const e = $(id); e.textContent = t; e.className = 'msg' + (err ? ' err' : ''); }
+
+  // What to do about an error, for the setup screen. The short message alone is used while driving.
+  function explain(e) {
+    const m = e.message;
+    if (m.startsWith('Key rejected') || m.startsWith('Add your TomTom key')) { $('keyBox').open = true; return m + '. Paste the key under TomTom API Key and tap Test Key.'; }
+    if (m.startsWith('Too many requests')) return m + ' Wait a while, then try again.';
+    if (m === 'No connection') return 'No connection. Check your signal, then try again.';
+    if (m.startsWith('Not found')) return m + '. Add the city and state, such as "Dallas, TX".';
+    return m;
+  }
 
   // ---------- TomTom ----------
   async function api(url) {
@@ -212,7 +227,7 @@
 
   // ---------- plan ----------
   $('plan').onclick = async () => {
-    readCfgUi(); S.key = $('key').value.trim(); store.set('ha_key', S.key);
+    readCfgUi(); saveKey();
     const gen = ++S.gen;
     $('depart').disabled = true; clearOptions();
     if (!$('to').value.trim() || (!cfg.gps && !$('from').value.trim())) { S.route = null; return msg('planMsg', cfg.gps ? 'Enter To first.' : 'Enter From and To first.', true); }
@@ -232,9 +247,13 @@
       if (gen !== S.gen) return;
       options.forEach(o => { o.from = from; });
       S.options = options; S.places = 'From ' + from.label + ' to ' + to.label; pick(0);
-      $('depart').disabled = false;
-    } catch (e) { if (gen === S.gen) msg('planMsg', e.message, true); }
+      $('depart').disabled = false; showResults();
+    } catch (e) { if (gen === S.gen) msg('planMsg', explain(e), true); }
   };
+  function showResults() {
+    const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if ($('planMsg').scrollIntoView) $('planMsg').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+  }
   // ---------- route options and map ----------
   function clearOptions() { S.options = []; $('sum').classList.add('hide'); $('options').innerHTML = ''; $('map').innerHTML = ''; $('map').classList.add('hide'); }
   function timeText(sec) { const min = Math.round(sec / 60); return Math.floor(min / 60) + 'h ' + (min % 60) + 'm'; }
@@ -251,7 +270,7 @@
     const box = $('options'); box.innerHTML = '';
     if (S.options.length < 2) return;
     S.options.forEach((o, i) => {
-      const b = document.createElement('button'); b.className = 'opt' + (i === sel ? ' sel' : '');
+      const b = document.createElement('button'); b.className = 'opt' + (i === sel ? ' sel' : ''); b.ariaPressed = String(i === sel);
       b.textContent = 'ABC'[i] + ': ' + timeText(o.time) + ', ' + Math.round(o.total / C.MI) + ' mi, delay ' + Math.round(o.delay / 60) + ' min' + (o.roads.length ? ' via ' + o.roads.join(', ') : '') + (o.uses.length ? ' (uses ' + o.uses.join(', ') + ')' : '');
       b.onclick = () => pick(i); box.appendChild(b);
     });
@@ -270,8 +289,8 @@
   $('map').onclick = e => { const i = e.target && e.target.getAttribute && e.target.getAttribute('data-i'); if (i != null) pick(+i); };
   function getFix() {
     return new Promise((res, rej) => {
-      if (!navigator.geolocation) return rej(new Error('No GPS available'));
-      navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lon: p.coords.longitude }), e => rej(new Error('GPS: ' + e.message)), { enableHighAccuracy: true, timeout: 15000 });
+      if (!navigator.geolocation) return rej(new Error('This phone has no GPS available. Type a From address instead.'));
+      navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lon: p.coords.longitude }), e => rej(new Error(e.code === 1 ? 'Location is not allowed. Allow it for this app in your phone settings, or type a From address.' : 'Your position could not be found. Try again with a clear view of the sky, or type a From address.')), { enableHighAccuracy: true, timeout: 15000 });
     });
   }
 
@@ -326,20 +345,38 @@
   function announce(due) {
     if (!due.length) return;
     const urgent = due.some(x => x.inc.kind === 'crash' || x.inc.kind === 'closure');
-    const first = due[0].inc, b = $('banner');
-    S.sysUntil = 0; // a hazard replaces any system message
-    b.className = C.severity(first); $('bTitle').textContent = first.label + ' ahead'; $('bDist').textContent = ''; $('bText').textContent = '';
     chime(urgent); sayAll(due.map(x => C.say(x.inc, x.d)), urgent); buzz(urgent);
   }
-  function raise(a, forceShow) {
-    const urgent = a.kind === 'crash' || a.kind === 'closure';
-    const cls = a.cls || 'org'; // hazards pass their delay colour; system messages are orange
-    if (forceShow) { $('drive').classList.remove('hide'); $('setup').classList.add('hide'); }
-    const b = $('banner'); b.className = cls; $('bTitle').textContent = a.title; $('bDist').textContent = a.dist || ''; $('bText').textContent = a.text;
-    if (a.sys) S.sysUntil = Date.now() + 8000;
-    chime(urgent); speak(a.speak || a.text, urgent);
-    buzz(urgent);
-    if (forceShow) setTimeout(() => { if (!S.trip) { $('drive').classList.add('hide'); $('setup').classList.remove('hide'); } }, 6000);
+  // One banner write, so no line from an earlier state is left behind.
+  function setBanner(cls, title, dist, text, worst, warn) {
+    $('banner').className = cls; $('bTitle').textContent = title; $('bDist').textContent = dist || ''; $('bText').textContent = text || '';
+    $('bWorst').textContent = worst ? worst.text : ''; $('bWorst').className = worst ? worst.cls : '';
+    $('bWarn').textContent = warn || '';
+  }
+  // The test alert: shows the drive screen for a moment with no trip running.
+  function raise(a) {
+    $('drive').classList.remove('hide'); $('setup').classList.add('hide'); $('demoTag').classList.add('hide');
+    setBanner('org', a.title, a.dist, a.text); $('ahead').innerHTML = '';
+    chime(true); speak(a.speak, true); buzz(true);
+    setTimeout(() => { if (!S.trip) { $('drive').classList.add('hide'); $('setup').classList.remove('hide'); } }, 6000);
+  }
+  // Says once when the app can no longer watch the road, and once when it can again. Silence must never mean "broken".
+  const WARN = {
+    gps: ['Location lost. Hazards ahead may be missed.', 'Location is back.'],
+    route: ['Off route. Hazards on this road are not being checked.', 'Watching your route again.'],
+    offline: ['Traffic alerts are offline.', 'Traffic alerts are back.']
+  };
+  function warnings() {
+    const now = {
+      gps: S.gpsDenied || gpsOld() || (S.gpsFail && Date.now() - S.fixAt > FIX_MS), // a brief dropout is only shown
+      route: S.off && S.rerouteFail, // a reroute that works stays silent
+      offline: S.apiFail > 1 || stale()
+    };
+    for (const k of Object.keys(WARN)) {
+      if (!!now[k] === S.warned.has(k)) continue;
+      if (now[k]) { S.warned.add(k); chime(false); buzz(false); speak(WARN[k][0]); }
+      else { S.warned.delete(k); speak(WARN[k][1]); }
+    }
   }
 
   // ---------- trip ----------
@@ -348,10 +385,11 @@
     readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark(); S.lastOk = 0; S.planned = S.route;
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0; S.off = false; S.rerouting = false; S.tripNo++;
-    S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.sysUntil = 0;
+    S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; S.rerouteFail = false; S.warned = new Set();
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
-    $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bDist').textContent = ''; $('bText').textContent = 'Watching the road with you.';
-    speak('Trip started. Watching the road with you.');
+    $('demoTag').classList[cfg.demo ? 'remove' : 'add']('hide'); $('ahead').innerHTML = '';
+    setBanner('ok', 'Trip started', '', 'Watching the road with you.');
+    speak((cfg.demo ? 'Demo trip' : 'Trip') + ' started. Watching the road with you.');
     let wake = null;
     try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (gen !== S.gen) { try { if (wake) wake.release(); } catch (e) {} return; } // ended while waiting
@@ -381,11 +419,12 @@
   });
 
   function startGps() {
-    if (!navigator.geolocation) { $('gps').textContent = 'No GPS'; S.gpsFail = true; return; }
+    if (!navigator.geolocation) { $('gps').textContent = 'No GPS'; S.gpsFail = S.gpsDenied = true; return; }
     S.watchId = navigator.geolocation.watchPosition(p => {
       onFix({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy });
     }, e => {
-      $('gps').textContent = 'GPS error: ' + e.message;
+      $('gps').textContent = e.code === 1 ? 'Location not allowed' : 'Looking for GPS';
+      if (e.code === 1) S.gpsDenied = true;
       if (e.code !== 3) S.gpsFail = true; // a timeout (3) is also normal while stopped, so that one is judged by age
       evaluate();
     }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
@@ -402,15 +441,15 @@
 
   function onFix(p) {
     if (!S.trip) return;
-    S.pos = p; S.fixAt = Date.now(); S.gpsFail = false; const rt = S.route;
+    S.pos = p; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; const rt = S.route;
     let r = C.locate(rt.pts, rt.cum, p, S.lastSeg - 30, C.segAt(rt.cum, S.along + 4000));
     if (r.d > 300) r = C.locate(rt.pts, rt.cum, p, 0, null);
-    if (r.d <= 300) { S.offCount = 0; S.off = false; S.lastSeg = r.seg; S.along = Math.max(r.along, 0); }
+    if (r.d <= 300) { S.offCount = 0; S.off = false; S.rerouteFail = false; S.lastSeg = r.seg; S.along = Math.max(r.along, 0); }
     const left = Math.max(0, rt.total - S.along);
     const toDest = C.hav(p, rt.pts[rt.pts.length - 1]);
     // Near the destination, leaving the route is normal (lots, docks, side entrances): don't reroute.
     if (r.d > 300 && !(p.acc > 100) && !(left < NO_REROUTE_M && toDest < NO_REROUTE_M)) { S.offCount++; if (S.offCount >= 3) reroute(); }
-    $('gps').textContent = p.demo ? 'DEMO position' : 'GPS ok' + (p.acc ? ' (' + Math.round(p.acc) + ' m)' : '');
+    $('gps').textContent = p.demo ? 'Demo position' : p.acc > 100 ? 'GPS weak' : 'GPS ok';
     $('sLeft').textContent = Math.round(left / C.MI);
     const mins = rt.time * (left / rt.total) / 60; const eta = new Date(Date.now() + mins * 60000);
     $('sEta').textContent = eta.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -453,9 +492,9 @@
       const rt = await calcRoute({ lat: p.lat, lon: p.lon }, S.route.dest, S.route.truck, S.route.avoid, heading).then(list => list[0]);
       if (gen !== S.gen) return;
       S.gen++; // polls still running for the old route no longer count
-      rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.reroutedAt = Date.now(); S.lastOk = 0; S.off = false; S.rerouting = false;
+      rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.reroutedAt = Date.now(); S.lastOk = 0; S.off = false; S.rerouting = false; S.rerouteFail = false;
       poll();
-    } catch (e) { if (gen === S.gen) { S.off = true; S.rerouting = false; $('chk').textContent = 'Reroute failed: ' + e.message; evaluate(); } }
+    } catch (e) { if (gen === S.gen) { S.off = true; S.rerouting = false; S.rerouteFail = true; $('chk').textContent = 'Reroute failed: ' + e.message; evaluate(); } }
   }
 
   // ---------- incident polling ----------
@@ -477,10 +516,11 @@
     } catch (e) {
       if (gen !== S.gen) return;
       S.apiFail++; $('chk').textContent = 'Alerts offline: ' + e.message;
+      if (S.apiFail === 1) setTimeout(() => { if (gen === S.gen) poll(); }, RETRY_MS); // one early retry, so a lasting failure is spoken soon
       evaluate(); // never leave "Route clear" on screen while checks fail
-      if (S.apiFail === 2) raise({ kind: 'other', title: 'Alerts offline', text: e.message, speak: 'Traffic alerts are offline.', sys: true });
     } finally { if (S.polling === gen) S.polling = null; }
   }
+  const SHOWN = 6;
   function evaluate() {
     if (!S.trip || !S.route) return;
     const rt = S.route;
@@ -517,50 +557,60 @@
       S.alerts.set(inc.id, st);
     }
     announce(due);
-    updateBanner(ahead);
+    updateBanner(ahead); warnings();
+    const gone = lost();
     const box = $('ahead'); box.innerHTML = '';
-    if (!ahead.length) { const e = document.createElement('div'); e.className = 'it'; e.textContent = quiet().list; box.appendChild(e); }
-    ahead.slice(0, 6).forEach(({ inc, d }) => {
+    const note = t => { const e = document.createElement('div'); e.className = 'it note'; e.textContent = t; box.appendChild(e); };
+    if (gone && ahead.length) note(S.off && !S.gpsFail && !gpsOld() ? 'On the old route:' : 'Last known hazards:');
+    ahead.slice(0, SHOWN).forEach(({ inc, d }) => {
       const row = document.createElement('div'); row.className = 'it ' + C.severity(inc);
-      const k = document.createElement('span'); k.className = 'k'; const dm = C.delayText(inc.delaySec).replace('about ', '~').replace(' minutes', ' min').replace(' minute', ' min'); const why = C.causeText(inc); k.textContent = inc.label + (why ? ', ' + why : '') + (inc.road ? ' ' + inc.road : '') + (dm ? ' (' + dm + ')' : '');
-      const m = document.createElement('span'); m.textContent = fmtMi(d);
+      const k = document.createElement('span'); k.className = 'k'; const dm = C.delayText(inc.delaySec).replace('about ', '~').replace(' minutes', ' min').replace(' minute', ' min'); const why = C.causeText(inc); k.textContent = inc.label + (why ? ', ' + why : '') + (inc.road ? ' ' + roadText(inc) : '') + (dm ? ' (' + dm + ')' : '');
+      const m = document.createElement('span'); m.textContent = gone ? '' : fmtMi(d); // without a position the distances mean nothing
       row.appendChild(k); row.appendChild(m); box.appendChild(row);
     });
+    if (ahead.length > SHOWN) note('and ' + (ahead.length - SHOWN) + ' more farther ahead');
   }
   function fmtMi(d) { const mi = d / C.MI; return (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi'; }
+  const roadText = inc => inc.road.replace(/-/g, '\u2011'); // keeps I-24 on one line
+  const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  function gpsOld() {
+    const stopped = S.pos && S.pos.speed != null && S.pos.speed < 1;
+    return Date.now() - S.fixAt > (stopped ? FIX_STOPPED_MS : FIX_MS);
+  }
+  const stale = () => S.lastOk && Date.now() - S.lastOk > 2 * cfg.poll * 1000 + 30000;
   // We do not know where the truck is, so hazard distances mean nothing. Shown even when hazards are listed.
   function lost() {
-    const stopped = S.pos && S.pos.speed != null && S.pos.speed < 1;
-    if (S.gpsFail || Date.now() - S.fixAt > (stopped ? FIX_STOPPED_MS : FIX_MS))
-      return { cls: 'org', title: 'No GPS', text: 'Your position is not updating, so hazards ahead may be missed.', list: 'Your position is not updating.' };
-    if (S.off) return { cls: 'org', title: 'Off route', text: 'Hazards are only checked on the old route.', list: 'You are off the route being checked.' };
+    if (S.gpsFail || gpsOld())
+      return { cls: 'org', title: 'No GPS', text: 'Your position is not updating, so hazards ahead may be missed.' };
+    if (S.off) return { cls: 'org', title: 'Off route', text: 'Hazards are only checked on the old route.' };
     return null;
   }
   // What to say when no hazard is listed. "Route clear" needs a known position and a recent successful check.
   function quiet() {
     const l = lost(); if (l) return l;
-    if (S.rerouting) return { cls: '', title: 'Rerouting', text: 'Getting a new route.', list: 'Getting a new route...' };
-    const stale = S.lastOk && Date.now() - S.lastOk > 2 * cfg.poll * 1000 + 30000;
-    if (S.apiFail || stale) return { cls: 'org', title: 'Alerts offline', text: 'Cannot check for hazards right now.', list: 'Hazards could not be checked.' };
-    if (!S.pos) return { cls: '', title: 'Waiting for GPS', text: 'Finding your position.', list: 'Waiting for GPS...' };
-    if (!S.lastOk) return { cls: '', title: 'Checking route', text: 'Waiting for the first traffic check.', list: 'Checking for hazards...' };
+    if (S.rerouting) return { cls: '', title: 'Rerouting', text: 'Getting a new route.' };
+    if (S.apiFail || stale()) return { cls: 'org', title: 'Alerts offline', text: 'Cannot check for hazards right now.' + (S.lastOk ? ' Last checked ' + clock(S.lastOk) + '.' : '') };
+    if (!S.pos) return { cls: '', title: 'Waiting for GPS', text: 'Finding your position.' };
+    if (!S.lastOk) return { cls: '', title: 'Checking route', text: 'Waiting for the first traffic check.' };
     const t = 'Nothing reported for the next ' + cfg.look + ' miles.';
-    return { cls: 'ok', title: 'Route clear', text: t, list: 'Nothing reported on your route for the next ' + cfg.look + ' miles.' };
+    return { cls: 'ok', title: 'Route clear', text: t };
   }
   function routeWarning() { return S.route && S.route.uses.length ? 'Route uses ' + S.route.uses.join(', ') : ''; }
+  const RANK = { yel: 1, org: 2, red: 3 };
+  // The nearest hazard that is more serious than the one on the banner, if any.
+  function worstAhead(ahead) {
+    const rank = x => RANK[C.severity(x.inc)], w = ahead.reduce((a, b) => rank(b) > rank(a) ? b : a);
+    return w === ahead[0] ? null : { cls: C.severity(w.inc), text: 'Worst ahead: ' + w.inc.label.replace(/\b[a-z]/g, c => c.toUpperCase()) + ', ' + fmtMi(w.d).replace(' ', '\u00a0') };
+  }
   function updateBanner(ahead) {
-    if (Date.now() < (S.sysUntil || 0)) return;
-    const b = $('banner');
     if (!ahead.length || lost()) {
-      const q = quiet(); b.className = q.cls; $('bTitle').textContent = q.title; $('bDist').textContent = '';
-      $('bText').textContent = [q.text, routeWarning()].filter(Boolean).join('  |  '); return;
+      const q = quiet();
+      return setBanner(q.cls, q.title, '', [q.text, routeWarning()].filter(Boolean).join('  |  '));
     }
-    const { inc, d } = ahead[0];
-    b.className = C.severity(inc);
-    $('bTitle').textContent = inc.label + ' ahead';
-    $('bDist').textContent = fmtMi(d);
-    const dt = C.delayText(inc.delaySec);
-    $('bText').textContent = [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road, routeWarning()].filter(Boolean).join('  |  ');
+    const { inc, d } = ahead[0], dt = C.delayText(inc.delaySec);
+    setBanner(C.severity(inc), inc.label + ' ahead', fmtMi(d),
+      [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road && roadText(inc), routeWarning()].filter(Boolean).join('  |  '), worstAhead(ahead),
+      S.apiFail || stale() ? 'Offline. ' + (S.lastOk ? 'Last checked ' + clock(S.lastOk) : 'Not checked yet') : '');
   }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
