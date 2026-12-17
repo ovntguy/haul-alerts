@@ -31,6 +31,12 @@ button.stop{background:var(--stop);font-weight:700}
 /* a planned route keeps DEPART in view while its options and map are looked over */
 #depart:not(:disabled){position:sticky;bottom:max(10px,env(safe-area-inset-bottom));z-index:2;box-shadow:0 6px 24px #000c}
 button:disabled{opacity:.4}
+#quicks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.quick{min-height:88px;padding:14px 10px;text-transform:none;border:2px solid var(--edge);overflow-wrap:anywhere}
+.quick b{display:block;font-size:20px;line-height:1.2}
+.quick span{display:block;font-size:14px;margin-top:4px}
+.quick.set{background:var(--go);border-color:var(--go)}
+#quickPick{margin-top:8px}
 .hist{border:1px solid var(--line);border-radius:10px;margin-top:4px;overflow:hidden}
 .hist button{display:block;width:100%;text-align:left;text-transform:none;border-radius:0;border-bottom:1px solid var(--line)}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
@@ -65,6 +71,13 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
 #map polyline.sel{stroke:#1d5fd6;stroke-width:6}
 #map span{position:absolute;right:4px;bottom:2px;font-size:11px;color:#222;background:#ffffffcc;padding:0 4px;border-radius:3px}
 .hide{display:none!important}
+/* terms: shown until accepted, and again from the link at the bottom */
+#gate{position:fixed;inset:0;z-index:10;background:var(--bg);overflow:auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#gate h2{font-size:22px;margin:6px 0}
+#gate li{margin:10px 0}
+#gate ol{padding-left:22px}
+#gate a{color:#9cc2ff}
+#showTerms{width:100%}
 /* drive screen */
 #drive{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
 #bar{display:flex;justify-content:space-between;font-size:14px;color:var(--dim);padding:8px 2px}
@@ -87,9 +100,10 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
 .it span+span{white-space:nowrap}
 .it.note{color:var(--dim);font-size:16px}
 .it.red .k{color:#ff8a8e}.it.org .k{color:var(--org)}.it.yel .k{color:var(--yel)}
-#stats{display:flex;justify-content:space-around;text-align:center;padding:8px 0}
+#stats{display:flex;flex-wrap:wrap;justify-content:space-around;text-align:center;padding:8px 0}
 #stats b{display:block;font-size:30px}
 #stats span{font-size:14px;color:var(--dim)}
+#stats .src{flex-basis:100%;font-size:12px;color:var(--dim);margin-top:4px}#stats .src span{font-size:12px}
 /* phone on its side: hazard left, full list right, so nothing farther on is hidden */
 @media (orientation:landscape) and (max-height:560px){
 #drive{display:grid;grid-template:auto auto minmax(0,1fr) auto/minmax(0,1fr) minmax(0,1fr);column-gap:12px}
@@ -120,6 +134,10 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
     </details>
   </div>
 
+  <div id="quicks"><button id="quick0" class="quick"></button><button id="quick1" class="quick"></button></div>
+  <div class="msg" id="quickMsg" role="status"></div>
+  <div id="quickPick" class="hist hide"></div>
+
   <div class="card">
     <label for="saved">Saved routes</label>
     <select id="saved"></select>
@@ -131,7 +149,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
     <label for="to">To</label>
     <input id="to" type="text" autocomplete="off" placeholder="Address or city">
     <div id="toHist" class="hist hide"></div>
-    <label class="chk"><input id="truck" type="checkbox" checked><span>Tractor Trailer Routing</span></label>
+    <label class="chk"><input id="truck" type="checkbox"><span>Tractor Trailer Routing</span></label>
     <button class="pri" id="plan">Plan route</button>
     <div class="msg" id="planMsg" role="status"></div>
     <div class="sum hide" id="sum"></div>
@@ -164,6 +182,16 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
       <label class="chk"><input id="avoidUnpaved" type="checkbox" checked><span>Avoid Unpaved Roads</span></label>
       <label class="chk"><input id="avoidFerries" type="checkbox" checked><span>Avoid Ferries</span></label>
       <p class="hint">Tractor Trailer Routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Save route keeps these settings with the route.</p>
+      <h2 class="grp">One-tap buttons</h2>
+      <label for="qName0">First button name</label>
+      <input id="qName0" type="text" autocomplete="off" maxlength="30">
+      <p class="hint" id="qRoute0"></p>
+      <div class="row"><button id="qReset0">Reset first button</button></div>
+      <label for="qName1">Second button name</label>
+      <input id="qName1" type="text" autocomplete="off" maxlength="30">
+      <p class="hint" id="qRoute1"></p>
+      <div class="row"><button id="qReset1">Reset second button</button></div>
+      <div class="msg" id="qMsg" role="status"></div>
       <h2 class="grp">Testing</h2>
       <label class="chk"><input id="demo" type="checkbox"><span>Demo drive (simulate movement, for testing)</span></label>
       <label for="demoSpeed">Demo speed (x real time)</label>
@@ -173,13 +201,19 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
   <div class="card">
     <details id="guide">
       <summary>User Guide</summary>
-      <p>Haul Alerts watches your planned route and speaks up about crashes, closures and delays ahead. It does not give turn-by-turn directions, so use your usual navigation alongside it.</p>
+      <p>Haul Alerts watches your planned route and speaks up about crashes, closures and delays ahead. It is for drives where you already know the way, so it does not give turn-by-turn directions.</p>
         <details><summary>Set up once</summary>
           <ol><li>Add Haul Alerts to your home screen.</li><li>Open <b>TomTom API Key</b>, paste your key and tap <b>Save Key</b>. It is stored only on this phone, and the box stays closed after that.</li><li>Tap <b>Test Key</b>. You should see "Key works".</li><li>Allow location when your phone asks.</li><li>Under <b>Settings</b>, tap <b>Test Alert Sound And Voice</b> and set your volume.</li></ol>
           <p><b>Getting updates:</b> open the app once while online, wait a few seconds, close it fully, then open it again.</p>
         </details>
+        <details><summary>One-tap buttons</summary>
+          <p><b>Home to Work</b> and <b>Work to Home</b> start a trip you make often with a single tap.</p>
+          <ol><li>Save a route for each direction. See <b>Saved Routes</b> below.</li><li>Tap <b>Home to Work</b>. The first time, it asks which saved route to use.</li><li>From then on, tap it to start. The app plans the fastest route and departs by itself. Tap again while it is planning to cancel.</li></ol>
+          <p><b>Rename or reset:</b> open <b>Settings</b> and find <b>One-Tap Buttons</b>. Reset brings back the original name and lets you choose a route again. It does not delete your saved route.</p>
+          <p><b>To choose between options A, B and C,</b> use <b>Plan Route</b> instead.</p>
+        </details>
         <details><summary>Plan a route</summary>
-          <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li>Leave <b>Tractor Trailer Routing</b> on for the truck. Turn it off for a car route.</li><li>Tap <b>Plan Route</b>.</li><li>If you see options A, B and C, tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>. It stays at the bottom of the screen while you look at the options.</li></ol>
+          <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li>Leave <b>Tractor Trailer Routing</b> off for a car. Turn it on for a tractor trailer.</li><li>Tap <b>Plan Route</b>.</li><li>If you see options A, B and C, tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>. It stays at the bottom of the screen while you look at the options.</li></ol>
           <p>If you change an address, the vehicle or an Avoid setting, tap <b>Plan Route</b> again before you depart.</p>
           <p><b>Recent addresses:</b> tap From or To to see the last 4 addresses you typed there, then tap one to use it.</p>
           <p><b>Example:</b> you are parked in Nashville and heading to Atlanta. Type "Atlanta, GA" in To, tap <b>Plan Route</b>, pick an option and tap <b>DEPART</b>.</p>
@@ -212,7 +246,8 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
         </details>
     </details>
   </div>
-  <div class="sub">Park before changing settings. Mount the phone and use voice alerts while driving.</div>
+  <button id="showTerms">Terms and notices</button>
+  <div class="sub" style="margin-top:12px">Park before changing settings. Mount the phone and use voice alerts while driving.</div>
 </div>
 
 <div id="drive" class="hide">
@@ -224,8 +259,31 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
     <div><b id="sLeft">--</b><span>miles left</span></div>
     <div><b id="sEta">--</b><span>arrive (approx)</span></div>
     <div><b id="sSpd">--</b><span>mph</span></div>
+    <div class="src">Traffic and routes <span class="tt">© TomTom</span></div>
   </div>
   <button class="stop" id="end">End trip</button>
+</div>
+
+<div id="gate" class="hide" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+  <div class="wrap">
+    <h2 id="gateTitle" tabindex="-1">Terms And Notices</h2>
+    <p>Haul Alerts is a private preview for testers invited by its owner. It is not open source and not free for general use. Please read these terms before you use it.</p>
+    <ol>
+      <li><b>Permission.</b> If the owner invited you, you may use this app yourself, for personal use or inside your own business. You may not resell it, share access, copy it or change it. The owner may end your permission, or start charging, at any time.</li>
+      <li><b>You are responsible for driving.</b> Alerts can be late, wrong or missing. Obey signs, signals and the law, and never rely on this app for safety. Set it up while parked. Truck drivers must check clearances, weights and restrictions themselves.</li>
+      <li><b>Not for critical uses.</b> Do not use it for emergency response, aircraft or drones, or anything where a failure could cause injury or damage.</li>
+      <li><b>TomTom data.</b> Maps, routes, addresses and traffic come from TomTom and its suppliers, who own them and treat them as confidential. Do not copy or disclose that data, remove copyright notices, use it to build a map database, or use this app to give others competitive information about TomTom.</li>
+      <li><b>TomTom's rights.</b> These terms also benefit TomTom, which may enforce them against you directly. TomTom may check that you are following them.</li>
+      <li><b>No warranty.</b> The app and TomTom's data are provided as is, with all faults. The owner, TomTom and its suppliers disclaim all warranties, express or implied, including accuracy, title, merchantability, satisfactory quality, fitness for a particular purpose and non-infringement. Nothing anyone tells you creates a warranty.</li>
+      <li><b>Limits on liability.</b> To the fullest extent the law allows, the owner, TomTom and its suppliers are not liable for any indirect, incidental, special, consequential or exemplary damages, including lost profits, loss of use or business interruption, even if warned of them. TomTom and its suppliers owe you no money for any claim connected with this app.</li>
+      <li><b>Government users.</b> TomTom's services are commercial computer software with restricted rights. TomTom's end user terms for government bodies also apply.</li>
+      <li><b>Your information.</b> Your key, addresses, saved routes and settings stay on this device. Your location and the places you enter are sent to TomTom to plan routes and check traffic. The owner does not receive them.</li>
+    </ol>
+    <p>TomTom's own terms: <a href="https://www.tomtom.com/en_gb/thirdpartyproductterms/" target="_blank" rel="noopener">end user terms</a> and <a href="https://docs.tomtom.com/legal/terms-and-conditions" target="_blank" rel="noopener">service terms</a>, which apply to your TomTom key.</p>
+    <p class="hint">Haul Alerts © 2026 ovntguy. All rights reserved. Map, route and traffic data <span class="tt">© TomTom</span>. This app contains no third-party open-source code. It is not made, sponsored or endorsed by TomTom.</p>
+    <p id="gateNote">If you do not agree, close the app and do not use it.</p>
+    <button class="pri" id="accept">I was invited and I agree</button>
+  </div>
 </div>
 
 <script src="core.js"></script>

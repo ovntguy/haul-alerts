@@ -33,7 +33,7 @@
     gen: 0 // bumped on plan, depart, end trip and reroute; late replies from an older gen are dropped
   };
   if (!S.routes) { S.routes = []; store.set('ha_routes', S.routes); }
-  const defaults = { truck: true, gps: true, avoid: { tollRoads: true, unpavedRoads: true, ferries: true }, look: 50, poll: 180, voice: true, demo: false, demoSpeed: 30,
+  const defaults = { truck: false, gps: true, avoid: { tollRoads: true, unpavedRoads: true, ferries: true }, look: 50, poll: 180, voice: true, demo: false, demoSpeed: 30,
     kinds: { crash: true, closure: true, lane: true, jam: true, stalled: true, hazard: true, work: false } };
   const cfg = Object.assign({}, defaults, store.get('ha_cfg', {}));
   cfg.kinds = Object.assign({}, defaults.kinds, cfg.kinds || {});
@@ -42,11 +42,17 @@
   // Saved with each route. The demo settings are left out so a real trip can never start as a demo.
   const ROUTE_SETTINGS = ['truck', 'avoid', 'look', 'poll', 'voice', 'kinds'];
 
+  // The two one-tap buttons. Each remembers a saved route by name, so saving that route again keeps the link.
+  const QUICK = ['Home to Work', 'Work to Home'];
+  const quick = QUICK.map((name, i) => Object.assign({ name, route: '' }, store.get('ha_quick', [])[i]));
+  let starting = null; // the button whose route is being planned, if any
+
   // ---------- setup UI ----------
   function fillSaved() {
     const sel = $('saved'); sel.innerHTML = '';
     const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'None'; sel.appendChild(o0);
     S.routes.forEach((r, i) => { const o = document.createElement('option'); o.value = i; o.textContent = r.name; sel.appendChild(o); });
+    fillQuick();
   }
   function loadCfgUi() {
     $('truck').checked = cfg.truck; $('useGps').checked = cfg.gps;
@@ -72,7 +78,8 @@
     $('from').value = r ? r.from : ''; $('to').value = r ? r.to : '';
     S.typed = {};
     // None, or a route saved before settings were kept with it, gets every default: nothing carries over from the last route.
-    const set = JSON.parse(JSON.stringify(Object.assign({}, defaults, r && r.set)));
+    // Those early routes were planned for a truck, so they stay truck routes.
+    const set = JSON.parse(JSON.stringify(Object.assign({}, defaults, r && { truck: true }, r && r.set)));
     cfg.gps = !(r && r.from); // a saved From address is the start; without one, use the current location
     for (const k of ROUTE_SETTINGS) if (set[k] !== undefined) cfg[k] = k === 'kinds' || k === 'avoid' ? Object.assign({}, defaults[k], set[k]) : set[k];
     if (!r) { cfg.demo = defaults.demo; cfg.demoSpeed = defaults.demoSpeed; }
@@ -82,9 +89,49 @@
   // Anything that changes the trip drops the plan, so DEPART can never start an old one.
   function invalidatePlan(note) {
     const had = S.route || $('planMsg').textContent === 'Planning...';
-    S.gen++; S.route = null; S.planned = null; $('depart').disabled = true; clearOptions();
+    S.gen++; S.route = null; S.planned = null; $('depart').disabled = true; clearOptions(); setStarting(null);
     if (had) msg('planMsg', note || 'Tap Plan route again.');
   }
+  // ---------- one-tap buttons ----------
+  function quickRoute(i) { return S.routes.findIndex(r => r.name.trim().toLowerCase() === quick[i].route.trim().toLowerCase()); }
+  function fillQuick() {
+    quick.forEach((q, i) => {
+      const b = $('quick' + i), r = S.routes[quickRoute(i)];
+      const name = document.createElement('b'), sub = document.createElement('span');
+      name.textContent = q.name;
+      sub.textContent = starting === i ? 'Planning. Tap to cancel.' : r ? (r.name.toLowerCase() === q.name.toLowerCase() ? 'Tap to start' : 'Starts ' + r.name) : 'Tap to choose a route';
+      b.innerHTML = ''; b.appendChild(name); b.appendChild(sub); b.className = 'quick' + (r ? ' set' : '');
+      $('qName' + i).value = q.name;
+      $('qRoute' + i).textContent = r ? 'Starts the saved route "' + r.name + '".' : 'No route chosen yet.';
+    });
+  }
+  function setStarting(i) { if (starting !== i) { starting = i; fillQuick(); } }
+  function saveQuick() { store.set('ha_quick', quick); fillQuick(); }
+  function closePick() { $('quickPick').classList.add('hide'); $('quickPick').innerHTML = ''; }
+  function chooseQuick(i) {
+    closePick();
+    if (!S.routes.length) return msg('quickMsg', 'No saved routes yet. Enter From and To below, tap Save Route, then tap ' + quick[i].name + ' again.');
+    msg('quickMsg', 'Choose the route for ' + quick[i].name + ':');
+    const box = $('quickPick'), add = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; box.appendChild(b); };
+    S.routes.forEach(r => add(r.name, () => { quick[i].route = r.name; saveQuick(); closePick(); msg('quickMsg', quick[i].name + ' is ready. Tap it to start.'); $('quick' + i).focus(); }));
+    add('Cancel', () => { closePick(); msg('quickMsg', ''); $('quick' + i).focus(); });
+    box.classList.remove('hide');
+  }
+  async function startQuick(i) {
+    if (starting === i) { invalidatePlan(); return msg('quickMsg', 'Cancelled.'); }
+    const r = quickRoute(i);
+    if (r < 0) return chooseQuick(i);
+    unlockAudio(); // sound is only allowed from a tap, and the trip starts later than this one
+    closePick(); invalidatePlan(); selectSaved(r); msg('quickMsg', '');
+    const ok = await planRoute(i);
+    if (ok) depart();
+    else if (ok === false) msg('quickMsg', $('planMsg').textContent, true);
+  }
+  quick.forEach((q, i) => {
+    $('quick' + i).onclick = () => startQuick(i);
+    $('qName' + i).addEventListener('change', () => { q.name = $('qName' + i).value.trim() || QUICK[i]; saveQuick(); msg('qMsg', 'Button renamed to ' + q.name + '.'); });
+    $('qReset' + i).onclick = () => { if (starting === i) invalidatePlan(); closePick(); msg('quickMsg', ''); q.name = QUICK[i]; q.route = ''; saveQuick(); msg('qMsg', q.name + ' is reset. Your saved route was not deleted.'); };
+  });
   // ---------- last typed addresses ----------
   const HISTORY = 4;
   const hist = Object.assign({ from: [], to: [] }, store.get('ha_hist', {}));
@@ -164,7 +211,32 @@
     return m;
   }
 
+  // ---------- terms ----------
+  // TomTom requires users to accept end user terms first. Raise this number when the terms change, to ask again.
+  const TERMS = 1;
+  function showTerms() {
+    const asked = store.get('ha_terms', 0) !== TERMS;
+    $('accept').textContent = asked ? 'I was invited and I agree' : 'Close';
+    $('gateNote').classList[asked ? 'remove' : 'add']('hide');
+    $('gate').classList.remove('hide'); $('setup').inert = true;
+    $('gate').scrollTop = 0; if ($('gateTitle').focus) $('gateTitle').focus();
+  }
+  $('accept').onclick = () => { store.set('ha_terms', TERMS); $('gate').classList.add('hide'); $('setup').inert = false; };
+  $('showTerms').onclick = showTerms;
+  if (store.get('ha_terms', 0) !== TERMS) showTerms();
+
   // ---------- TomTom ----------
+  // TomTom's terms ask for its own copyright wording, fetched from its service. Until then, the standard text is shown.
+  let credit = '\u00a9 TomTom', creditAsked = false;
+  async function loadCredit() {
+    if (creditAsked) return; creditAsked = true;
+    try {
+      const d = await api('https://api.tomtom.com/map/2/copyrights/caption.json?key=' + encodeURIComponent(S.key));
+      if (!d.copyrightsCaption) return;
+      credit = String(d.copyrightsCaption).replace(/[<>&]/g, '');
+      document.querySelectorAll('.tt').forEach(e => { e.textContent = credit; });
+    } catch (e) { creditAsked = false; }
+  }
   async function api(url) {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), FETCH_MS); // a hung request must not stop later checks
     try {
@@ -226,11 +298,13 @@
   }
 
   // ---------- plan ----------
-  $('plan').onclick = async () => {
+  $('plan').onclick = () => { msg('quickMsg', ''); closePick(); planRoute(null); };
+  // True when a route is ready, false when it failed, nothing when something else replaced it.
+  async function planRoute(button) {
     readCfgUi(); saveKey();
-    const gen = ++S.gen;
+    const gen = ++S.gen; setStarting(button);
     $('depart').disabled = true; clearOptions();
-    if (!$('to').value.trim() || (!cfg.gps && !$('from').value.trim())) { S.route = null; return msg('planMsg', cfg.gps ? 'Enter To first.' : 'Enter From and To first.', true); }
+    if (!$('to').value.trim() || (!cfg.gps && !$('from').value.trim())) { S.route = null; setStarting(null); msg('planMsg', cfg.gps ? 'Enter To first.' : 'Enter From and To first.', true); return false; }
     msg('planMsg', 'Planning...');
     try {
       const to = await geocode($('to').value.trim());
@@ -247,9 +321,11 @@
       if (gen !== S.gen) return;
       options.forEach(o => { o.from = from; });
       S.options = options; S.places = 'From ' + from.label + ' to ' + to.label; pick(0);
-      $('depart').disabled = false; showResults();
-    } catch (e) { if (gen === S.gen) msg('planMsg', explain(e), true); }
-  };
+      $('depart').disabled = false; setStarting(null); loadCredit();
+      if (button == null) showResults();
+      return true;
+    } catch (e) { if (gen !== S.gen) return; setStarting(null); msg('planMsg', explain(e), true); return false; }
+  }
   function showResults() {
     const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
     if ($('planMsg').scrollIntoView) $('planMsg').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
@@ -284,7 +360,7 @@
     const lines = order.map(i => '<polyline data-i="' + i + '" class="' + (i === sel ? 'sel' : '') + '" points="' + v.paths[i].join(' ') + '"/>').join('');
     const dot = (p, color) => '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="6" fill="' + color + '"/>';
     const main = v.paths[sel];
-    el.innerHTML = tiles + '<svg width="' + w + '" height="' + h + '">' + lines + dot(main[0], '#30a46c') + dot(main[main.length - 1], '#e5484d') + '</svg><span>\u00a9 TomTom</span>';
+    el.innerHTML = tiles + '<svg width="' + w + '" height="' + h + '">' + lines + dot(main[0], '#30a46c') + dot(main[main.length - 1], '#e5484d') + '</svg><span class="tt">' + credit + '</span>';
   }
   $('map').onclick = e => { const i = e.target && e.target.getAttribute && e.target.getAttribute('data-i'); if (i != null) pick(+i); };
   function getFix() {
@@ -380,7 +456,8 @@
   }
 
   // ---------- trip ----------
-  $('depart').onclick = async () => {
+  $('depart').onclick = () => depart();
+  async function depart() {
     if (!S.route) return;
     readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark(); S.lastOk = 0; S.planned = S.route;
@@ -397,7 +474,7 @@
     if (cfg.demo) startDemo(); else startGps();
     S.fixT = setInterval(evaluate, 15000); // notices when positions stop coming
     poll(); S.pollT = setInterval(poll, cfg.poll * 1000);
-  };
+  }
   // The test alert shows this screen with no trip running: then just close it and leave any plan alone.
   $('end').onclick = () => { if (S.trip) endTrip(); else { hush(); $('drive').classList.add('hide'); $('setup').classList.remove('hide'); } };
   function endTrip() {
