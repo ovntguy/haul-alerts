@@ -24,7 +24,7 @@
     key: store.get('ha_key', ''),
     routes: store.get('ha_routes', null),
     route: null, options: [], trip: false, alerts: new Map(),
-    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0, lastOk: 0, planned: null,
+    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0, lastOk: 0, planned: null, off: false, rerouting: false, tripNo: 0,
     pollT: null, demoT: null, watchId: null, wake: null, polling: null, apiFail: 0,
     gen: 0 // bumped on plan, depart, end trip and reroute; late replies from an older gen are dropped
   };
@@ -106,7 +106,7 @@
     if (r.status === 403 || r.status === 401) throw new Error('Key rejected (' + r.status + ')');
     if (r.status === 429) throw new Error('Too many requests (daily limit?)');
     if (!r.ok) { let t = ''; try { t = (await r.json()).detailedError.message; } catch (e) {} throw new Error('TomTom error ' + r.status + (t ? ': ' + t : '')); }
-    return await r.json();
+    try { return await r.json(); } catch (e) { if (ctl.signal.aborted) throw new Error('No connection'); throw e; }
     } finally { clearTimeout(timer); }
   }
   async function geocode(q) {
@@ -226,19 +226,44 @@
       o.start(t); o.stop(t + 0.22);
     });
   }
-  function speak(t, urgent) {
+  // We hold the queue ourselves and hand the browser one sentence at a time, so an urgent alert
+  // can jump ahead without throwing away the ones not yet spoken.
+  let sayQueue = [], saying = null;
+  function speak(t, urgent) { sayAll([t], urgent); }
+  function sayAll(texts, urgent) {
     if (!cfg.voice || !window.speechSynthesis) return;
-    try { if (urgent) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.rate = 1.0; u.volume = 1; speechSynthesis.speak(u); } catch (e) {}
+    const items = texts.map(t => ({ t, urgent: !!urgent }));
+    if (!urgent) sayQueue.push(...items);
+    else {
+      let i = 0; while (i < sayQueue.length && sayQueue[i].urgent) i++; // behind urgent ones already waiting
+      sayQueue.splice(i, 0, ...items);
+      if (saying && !saying.urgent) { sayQueue.splice(i + items.length, 0, { t: saying.t, urgent: false }); stopSaying(); } // repeat it afterwards
+    }
+    sayNext();
   }
+  function sayNext() {
+    if (saying || !sayQueue.length) return;
+    const item = saying = sayQueue.shift();
+    const done = () => { if (saying !== item) return; clearTimeout(item.timer); saying = null; sayNext(); };
+    try {
+      const u = item.u = new SpeechSynthesisUtterance(item.t); u.rate = 1.0; u.volume = 1; u.onend = u.onerror = done;
+      item.timer = setTimeout(done, 4000 + item.t.length * 120); // some phones never report the end
+      speechSynthesis.speak(u);
+    } catch (e) { done(); }
+  }
+  function stopSaying() {
+    if (saying) clearTimeout(saying.timer);
+    saying = null; try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+  }
+  function hush() { sayQueue = []; stopSaying(); }
   function buzz(urgent) { if (navigator.vibrate) try { navigator.vibrate(urgent ? [300, 100, 300, 100, 300] : [300, 100, 300]); } catch (e) {} }
-  // Hazards found together, nearest first: interrupt old speech at most once, then queue every one.
+  // Hazards found together are spoken nearest first.
   function announce(due) {
     if (!due.length) return;
     const urgent = due.some(x => x.inc.kind === 'crash' || x.inc.kind === 'closure');
-    if (urgent && window.speechSynthesis) try { speechSynthesis.cancel(); } catch (e) {}
     const first = due[0].inc, b = $('banner');
     b.className = C.severity(first); $('bTitle').textContent = first.label + ' ahead'; $('bDist').textContent = ''; $('bText').textContent = '';
-    chime(urgent); due.forEach(x => speak(C.say(x.inc, x.d))); buzz(urgent);
+    chime(urgent); sayAll(due.map(x => C.say(x.inc, x.d)), urgent); buzz(urgent);
   }
   function raise(a, forceShow) {
     const urgent = a.kind === 'crash' || a.kind === 'closure';
@@ -256,7 +281,7 @@
     if (!S.route) return;
     readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark(); S.lastOk = 0; S.planned = S.route;
-    S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0;
+    S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0; S.off = false; S.rerouting = false; S.tripNo++;
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
     $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bDist').textContent = ''; $('bText').textContent = 'Watching the road with you.';
     speak('Trip started. Watching the road with you.');
@@ -272,13 +297,18 @@
     S.gen++; S.trip = false; clearPark(); clearInterval(S.pollT); clearInterval(S.demoT);
     if (S.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(S.watchId);
     S.watchId = null; try { if (S.wake) S.wake.release(); } catch (e) {} S.wake = null;
-    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+    hush();
     $('drive').classList.add('hide'); $('setup').classList.remove('hide');
     if (S.planned) S.route = S.planned; // a reroute starts mid-trip; DEPART must use the route on screen
     S.planned = null;
   }
   document.addEventListener('visibilitychange', async () => {
-    if (S.trip && document.visibilityState === 'visible' && navigator.wakeLock) { try { S.wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+    if (!S.trip || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+    const trip = S.tripNo;
+    let wake = null;
+    try { wake = await navigator.wakeLock.request('screen'); } catch (e) { return; }
+    if (!S.trip || trip !== S.tripNo) { try { wake.release(); } catch (e) {} return; } // ended while waiting
+    S.wake = wake;
   });
 
   function startGps() {
@@ -302,7 +332,7 @@
     S.pos = p; const rt = S.route;
     let r = C.locate(rt.pts, rt.cum, p, S.lastSeg - 30, C.segAt(rt.cum, S.along + 4000));
     if (r.d > 300) r = C.locate(rt.pts, rt.cum, p, 0, null);
-    if (r.d <= 300) { S.offCount = 0; S.lastSeg = r.seg; S.along = Math.max(r.along, 0); }
+    if (r.d <= 300) { S.offCount = 0; S.off = false; S.lastSeg = r.seg; S.along = Math.max(r.along, 0); }
     const left = Math.max(0, rt.total - S.along);
     const toDest = C.hav(p, rt.pts[rt.pts.length - 1]);
     // Near the destination, leaving the route is normal (lots, docks, side entrances): don't reroute.
@@ -341,17 +371,18 @@
   }
   // Silent: no voice and no banner. Hazards already announced stay announced.
   async function reroute() {
-    if (Date.now() - S.lastReroute < REROUTE_GAP_MS || !S.pos) return;
-    S.lastReroute = Date.now(); S.offCount = 0;
+    if (!S.pos) return;
+    if (Date.now() - S.lastReroute < REROUTE_GAP_MS) { if (!S.rerouting) S.off = true; return; }
+    S.lastReroute = Date.now(); S.offCount = 0; S.rerouting = true;
     const gen = S.gen, p = S.pos;
-    const heading = p.speed > 2 && p.heading >= 0 ? Math.round(p.heading) % 360 : null;
+    const heading = p.speed > 2 && p.heading != null && p.heading >= 0 ? Math.round(p.heading) % 360 : null;
     try {
       const rt = await calcRoute({ lat: p.lat, lon: p.lon }, S.route.dest, S.route.truck, heading).then(list => list[0]);
       if (gen !== S.gen) return;
       S.gen++; // polls still running for the old route no longer count
-      rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.reroutedAt = Date.now(); S.lastOk = 0;
+      rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.reroutedAt = Date.now(); S.lastOk = 0; S.off = false; S.rerouting = false;
       poll();
-    } catch (e) { if (gen === S.gen) $('chk').textContent = 'Reroute failed: ' + e.message; }
+    } catch (e) { if (gen === S.gen) { S.off = true; S.rerouting = false; $('chk').textContent = 'Reroute failed: ' + e.message; } }
   }
 
   // ---------- incident polling ----------
@@ -425,25 +456,27 @@
   function fmtMi(d) { const mi = d / C.MI; return (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi'; }
   // What to say when no hazard is listed. "Route clear" needs a recent successful check.
   function quiet() {
+    if (S.off) return { cls: 'org', title: 'Off route', text: 'Hazards are only checked on the old route.', list: 'You are off the route being checked.' };
     const stale = S.lastOk && Date.now() - S.lastOk > 2 * cfg.poll * 1000 + 30000;
     if (S.apiFail || stale) return { cls: 'org', title: 'Alerts offline', text: 'Cannot check for hazards right now.', list: 'Hazards could not be checked.' };
     if (!S.lastOk) return { cls: '', title: 'Checking route', text: 'Waiting for the first traffic check.', list: 'Checking for hazards...' };
     const t = 'Nothing reported for the next ' + cfg.look + ' miles.';
     return { cls: 'ok', title: 'Route clear', text: t, list: 'Nothing reported on your route for the next ' + cfg.look + ' miles.' };
   }
+  function routeWarning() { return S.route && S.route.uses.length ? 'Route uses ' + S.route.uses.join(', ') : ''; }
   function updateBanner(ahead) {
     if (Date.now() < (S.sysUntil || 0)) return;
     const b = $('banner');
     if (!ahead.length) {
       const q = quiet(); b.className = q.cls; $('bTitle').textContent = q.title; $('bDist').textContent = '';
-      $('bText').textContent = q.text; return;
+      $('bText').textContent = [q.text, routeWarning()].filter(Boolean).join('  |  '); return;
     }
     const { inc, d } = ahead[0];
     b.className = C.severity(inc);
     $('bTitle').textContent = inc.label + ' ahead';
     $('bDist').textContent = fmtMi(d);
     const dt = C.delayText(inc.delaySec);
-    $('bText').textContent = [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road].filter(Boolean).join('  |  ');
+    $('bText').textContent = [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road, routeWarning()].filter(Boolean).join('  |  ');
   }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
