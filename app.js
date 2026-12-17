@@ -13,6 +13,7 @@
   const AT_M = 50, ZONE_M = 400, PARK_M = 25, PARK_MS = 60000, NO_REROUTE_M = 800;
   const PARK_ZONE_M = 200, FETCH_MS = 20000;
   const REROUTE_GAP_MS = 60000; // at most one new route a minute
+  const FIX_MS = 60000, FIX_STOPPED_MS = 300000; // position too old; a stopped phone may send none for a while
 
   const $ = id => document.getElementById(id);
   const store = {
@@ -25,6 +26,7 @@
     routes: store.get('ha_routes', null),
     route: null, options: [], trip: false, alerts: new Map(),
     park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0, lastOk: 0, planned: null, off: false, rerouting: false, tripNo: 0,
+    fixAt: 0, gpsFail: false, fixT: null,
     pollT: null, demoT: null, watchId: null, wake: null, polling: null, apiFail: 0,
     gen: 0 // bumped on plan, depart, end trip and reroute; late replies from an older gen are dropped
   };
@@ -135,7 +137,7 @@
     const spans = C.buildRoadSpans(rt.guidance && rt.guidance.instructions, rt.summary.lengthInMeters);
     const roads = C.mainRoads(rt.guidance && rt.guidance.instructions, rt.summary.lengthInMeters);
     const uses = [...new Set((rt.sections || []).map(x => Object.values(SECTIONS).find(v => v[0] === x.sectionType)).filter(Boolean).map(v => v[1]))];
-    return { uses, truck, roads, pts, spans, cum: C.buildCum(pts), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
+    return { uses, truck, roads, pts, spans, cum: C.buildCum(pts, rt.summary.lengthInMeters), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
     });
   }
   async function fetchIncidents(boxes) {
@@ -262,6 +264,7 @@
     if (!due.length) return;
     const urgent = due.some(x => x.inc.kind === 'crash' || x.inc.kind === 'closure');
     const first = due[0].inc, b = $('banner');
+    S.sysUntil = 0; // a hazard replaces any system message
     b.className = C.severity(first); $('bTitle').textContent = first.label + ' ahead'; $('bDist').textContent = ''; $('bText').textContent = '';
     chime(urgent); sayAll(due.map(x => C.say(x.inc, x.d)), urgent); buzz(urgent);
   }
@@ -282,6 +285,7 @@
     readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark(); S.lastOk = 0; S.planned = S.route;
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0; S.off = false; S.rerouting = false; S.tripNo++;
+    S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.sysUntil = 0;
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
     $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bDist').textContent = ''; $('bText').textContent = 'Watching the road with you.';
     speak('Trip started. Watching the road with you.');
@@ -290,11 +294,13 @@
     if (gen !== S.gen) { try { if (wake) wake.release(); } catch (e) {} return; } // ended while waiting
     S.wake = wake;
     if (cfg.demo) startDemo(); else startGps();
+    S.fixT = setInterval(evaluate, 15000); // notices when positions stop coming
     poll(); S.pollT = setInterval(poll, cfg.poll * 1000);
   };
-  $('end').onclick = endTrip;
+  // The test alert shows this screen with no trip running: then just close it and leave any plan alone.
+  $('end').onclick = () => { if (S.trip) endTrip(); else { hush(); $('drive').classList.add('hide'); $('setup').classList.remove('hide'); } };
   function endTrip() {
-    S.gen++; S.trip = false; clearPark(); clearInterval(S.pollT); clearInterval(S.demoT);
+    S.gen++; S.trip = false; clearPark(); clearInterval(S.pollT); clearInterval(S.demoT); clearInterval(S.fixT);
     if (S.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(S.watchId);
     S.watchId = null; try { if (S.wake) S.wake.release(); } catch (e) {} S.wake = null;
     hush();
@@ -312,10 +318,14 @@
   });
 
   function startGps() {
-    if (!navigator.geolocation) { $('gps').textContent = 'No GPS'; return; }
+    if (!navigator.geolocation) { $('gps').textContent = 'No GPS'; S.gpsFail = true; return; }
     S.watchId = navigator.geolocation.watchPosition(p => {
       onFix({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy });
-    }, e => { $('gps').textContent = 'GPS error: ' + e.message; }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+    }, e => {
+      $('gps').textContent = 'GPS error: ' + e.message;
+      if (e.code !== 3) S.gpsFail = true; // a timeout (3) is also normal while stopped, so that one is judged by age
+      evaluate();
+    }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
   }
   function startDemo() {
     let along = 0; const rt = S.route;
@@ -329,7 +339,7 @@
 
   function onFix(p) {
     if (!S.trip) return;
-    S.pos = p; const rt = S.route;
+    S.pos = p; S.fixAt = Date.now(); S.gpsFail = false; const rt = S.route;
     let r = C.locate(rt.pts, rt.cum, p, S.lastSeg - 30, C.segAt(rt.cum, S.along + 4000));
     if (r.d > 300) r = C.locate(rt.pts, rt.cum, p, 0, null);
     if (r.d <= 300) { S.offCount = 0; S.off = false; S.lastSeg = r.seg; S.along = Math.max(r.along, 0); }
@@ -369,7 +379,7 @@
     msg('planMsg', 'You have arrived. Trip ended.');
     speak('You have arrived.');
   }
-  // Silent: no voice and no banner. Hazards already announced stay announced.
+  // Silent: no voice; the banner only stops saying "Route clear" meanwhile. Hazards already announced stay announced.
   async function reroute() {
     if (!S.pos) return;
     if (Date.now() - S.lastReroute < REROUTE_GAP_MS) { if (!S.rerouting) S.off = true; return; }
@@ -382,7 +392,7 @@
       S.gen++; // polls still running for the old route no longer count
       rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.reroutedAt = Date.now(); S.lastOk = 0; S.off = false; S.rerouting = false;
       poll();
-    } catch (e) { if (gen === S.gen) { S.off = true; S.rerouting = false; $('chk').textContent = 'Reroute failed: ' + e.message; } }
+    } catch (e) { if (gen === S.gen) { S.off = true; S.rerouting = false; $('chk').textContent = 'Reroute failed: ' + e.message; evaluate(); } }
   }
 
   // ---------- incident polling ----------
@@ -420,9 +430,10 @@
       if (d == null || d > cfg.look * C.MI) continue;
       // Only incidents on the roads we are actually driving.
       const on = C.onRoute(inc, S.along + d, rt.spans);
-      if (on === false) continue;                 // different numbered road (cross street, ramp road)
-      if (on === null) {                          // road unknown: demand a tight match along the route
-        d = C.incidentAhead(inc.geometry, Object.assign({}, ctx, { tol: 40, minFrac: 0.5 }));
+      if (on !== true) {
+        // Road unknown: demand a tight match along the route. A different road number is usually a cross street or
+        // ramp, but can be our own road under another number, so there the incident must clearly follow the route.
+        d = C.incidentAhead(inc.geometry, Object.assign({}, ctx, on === null ? { tol: 40, minFrac: 0.5 } : { tol: 40, minFrac: 0.8, follow: true }));
         if (d == null || d > cfg.look * C.MI) continue;
       }
       ahead.push({ inc, d });
@@ -454,11 +465,21 @@
     });
   }
   function fmtMi(d) { const mi = d / C.MI; return (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi'; }
-  // What to say when no hazard is listed. "Route clear" needs a recent successful check.
-  function quiet() {
+  // We do not know where the truck is, so hazard distances mean nothing. Shown even when hazards are listed.
+  function lost() {
+    const stopped = S.pos && S.pos.speed != null && S.pos.speed < 1;
+    if (S.gpsFail || Date.now() - S.fixAt > (stopped ? FIX_STOPPED_MS : FIX_MS))
+      return { cls: 'org', title: 'No GPS', text: 'Your position is not updating, so hazards ahead may be missed.', list: 'Your position is not updating.' };
     if (S.off) return { cls: 'org', title: 'Off route', text: 'Hazards are only checked on the old route.', list: 'You are off the route being checked.' };
+    return null;
+  }
+  // What to say when no hazard is listed. "Route clear" needs a known position and a recent successful check.
+  function quiet() {
+    const l = lost(); if (l) return l;
+    if (S.rerouting) return { cls: '', title: 'Rerouting', text: 'Getting a new route.', list: 'Getting a new route...' };
     const stale = S.lastOk && Date.now() - S.lastOk > 2 * cfg.poll * 1000 + 30000;
     if (S.apiFail || stale) return { cls: 'org', title: 'Alerts offline', text: 'Cannot check for hazards right now.', list: 'Hazards could not be checked.' };
+    if (!S.pos) return { cls: '', title: 'Waiting for GPS', text: 'Finding your position.', list: 'Waiting for GPS...' };
     if (!S.lastOk) return { cls: '', title: 'Checking route', text: 'Waiting for the first traffic check.', list: 'Checking for hazards...' };
     const t = 'Nothing reported for the next ' + cfg.look + ' miles.';
     return { cls: 'ok', title: 'Route clear', text: t, list: 'Nothing reported on your route for the next ' + cfg.look + ' miles.' };
@@ -467,7 +488,7 @@
   function updateBanner(ahead) {
     if (Date.now() < (S.sysUntil || 0)) return;
     const b = $('banner');
-    if (!ahead.length) {
+    if (!ahead.length || lost()) {
       const q = quiet(); b.className = q.cls; $('bTitle').textContent = q.title; $('bDist').textContent = '';
       $('bText').textContent = [q.text, routeWarning()].filter(Boolean).join('  |  '); return;
     }

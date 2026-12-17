@@ -9,10 +9,20 @@
     return 2 * R * Math.asin(Math.sqrt(s));
   }
 
-  function buildCum(pts) {
+  // Length of a short piece of road on the real (WGS84) earth shape, which is how TomTom measures.
+  function roadLen(a, b) {
+    const k = Math.PI / 180, lat = (a.lat + b.lat) / 2 * k, w = 1 - 0.00669438 * Math.sin(lat) ** 2;
+    const n = 6378137 / Math.sqrt(w), m = n * (1 - 0.00669438) / w;
+    return Math.hypot((b.lat - a.lat) * k * m, (b.lon - a.lon) * k * n * Math.cos(lat));
+  }
+
+  // Distance along the route at each point. With `total` (TomTom's route length) the end matches it exactly,
+  // so our distances and TomTom's road offsets do not drift apart on long trips.
+  function buildCum(pts, total) {
     const c = [0];
-    for (let i = 1; i < pts.length; i++) c.push(c[i - 1] + hav(pts[i - 1], pts[i]));
-    return c;
+    for (let i = 1; i < pts.length; i++) c.push(c[i - 1] + roadLen(pts[i - 1], pts[i]));
+    const end = c[c.length - 1];
+    return total > 0 && end > 0 ? c.map(x => x * total / end) : c;
   }
 
   function toXY(p, lat0) {
@@ -79,20 +89,30 @@
   // ahead, or null if the incident is not on the route ahead.
   function incidentAhead(geometry, ctx) {
     const coords = flatCoords(geometry);
-    const match = (from, to) => coords.map(c => locate(ctx.pts, ctx.cum, { lat: c[1], lon: c[0] }, from, to))
+    const match = (list, from, to) => list.map(c => locate(ctx.pts, ctx.cum, { lat: c[1], lon: c[0] }, from, to))
       .filter(r => r.d <= ctx.tol).map(r => r.along);
-    const alongs = match(ctx.segFrom, ctx.segTo);
+    const ahead = match(coords, ctx.segFrom, ctx.segTo).filter(a => a >= ctx.alongPos - 100);
+    if (!ahead.length) return null;
+    // Judge the shape of the incident over a wider stretch than the look-ahead: at first only one end of it is in range,
+    // and once we are in it the start is behind us.
+    const from = segAt(ctx.cum, Math.max(0, ctx.cum[ctx.segFrom || 0] - 30000));
+    const to = segAt(ctx.cum, ctx.cum[Math.min(ctx.cum.length - 1, ctx.segTo)] + 30000) + 1;
+    const lines = geometry.type === 'MultiLineString' ? geometry.coordinates : geometry.type === 'LineString' ? [coords] : coords.map(c => [c]);
+    const parts = lines.map(l => match(l, from, to)), wide = parts.flat();
     // A crossing road only touches the route at one spot; require most of the incident to follow it.
-    // Judged over a wider stretch than the look-ahead, so a long jam is not rejected for running past it.
-    if (ctx.minFrac && coords.length >= 3) {
-      const wide = match(segAt(ctx.cum, Math.max(0, ctx.cum[ctx.segFrom || 0] - 30000)), segAt(ctx.cum, ctx.cum[Math.min(ctx.cum.length - 1, ctx.segTo)] + 30000) + 1);
-      if (wide.length / coords.length < ctx.minFrac) return null;
+    if (ctx.minFrac && coords.length >= 3 && wide.length / coords.length < ctx.minFrac) return null;
+    // Stricter: the incident must also run along the route for at least half its own length. A lone point cannot show that.
+    if (ctx.follow) {
+      let own = 0, along = 0;
+      lines.forEach((l, k) => {
+        for (let i = 1; i < l.length; i++) own += hav({ lat: l[i - 1][1], lon: l[i - 1][0] }, { lat: l[i][1], lon: l[i][0] });
+        if (parts[k].length > 1) along += Math.max(...parts[k]) - Math.min(...parts[k]);
+      });
+      if (!own || along < own / 2) return null;
     }
     // TomTom draws an incident line in the direction its traffic flows. Backwards along our route = the other side.
-    if (geometry && geometry.type === 'LineString' && alongs.length > 1 && alongs[alongs.length - 1] < alongs[0] - 30) return null;
-    const ahead = alongs.filter(a => a >= ctx.alongPos - 100);
-    if (!ahead.length) return null;
-    if (alongs.some(a => a < ctx.alongPos)) return 0; // we are inside it
+    if (geometry.type === 'LineString' && wide.length > 1 && wide[wide.length - 1] < wide[0] - 30) return null;
+    if (parts.some(p => p.some(a => a < ctx.alongPos) && p.some(a => a >= ctx.alongPos - 100))) return 0; // we are inside it
     return Math.max(0, Math.min(...ahead) - ctx.alongPos);
   }
 
