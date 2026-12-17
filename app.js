@@ -639,15 +639,18 @@
     const box = $('ahead'); box.innerHTML = '';
     const note = t => { const e = document.createElement('div'); e.className = 'it note'; e.textContent = t; box.appendChild(e); };
     if (gone && ahead.length) note(S.off && !S.gpsFail && !gpsOld() ? 'On the old route:' : 'Last known hazards:');
-    ahead.slice(0, SHOWN).forEach(({ inc, d }) => {
+    // The nearest hazard is already in the large box, so the list starts with the next one.
+    const list = gone ? ahead : ahead.slice(1);
+    if (!gone && ahead.length === 1) note('Nothing else reported ahead.');
+    list.slice(0, SHOWN).forEach(({ inc, d }) => {
       const row = document.createElement('div'); row.className = 'it ' + C.severity(inc);
       const k = document.createElement('span'); k.className = 'k'; const dm = C.delayText(inc.delaySec).replace('about ', '~').replace(' minutes', ' min').replace(' minute', ' min'); const why = C.causeText(inc); k.textContent = inc.label + (why ? ', ' + why : '') + (inc.road ? ' ' + roadText(inc) : '') + (dm ? ' (' + dm + ')' : '');
       const m = document.createElement('span'); m.textContent = gone ? '' : fmtMi(d); // without a position the distances mean nothing
       row.appendChild(k); row.appendChild(m); box.appendChild(row);
     });
-    if (ahead.length > SHOWN) note('and ' + (ahead.length - SHOWN) + ' more farther ahead');
+    if (list.length > SHOWN) note('and ' + (list.length - SHOWN) + ' more farther ahead');
   }
-  function fmtMi(d) { const mi = d / C.MI; return (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi'; }
+  function fmtMi(d) { const mi = d / C.MI; return (Math.round(mi * 10) < 100 ? mi.toFixed(1) : Math.round(mi)) + ' mi'; } // 9.97 is 10 mi, not 10.0
   const roadText = inc => inc.road.replace(/-/g, '\u2011'); // keeps I-24 on one line
   const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   function gpsOld() {
