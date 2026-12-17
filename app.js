@@ -2,8 +2,9 @@
   'use strict';
   const C = window.Core;
 
-  // Truck profile (metric for TomTom): 80,000 lb, 13 ft 9 in, 70 mph, ~72 ft combo, no tolls.
-  const TRUCK = { weightKg: 36287, heightM: 4.19, widthM: 2.6, lengthM: 22, maxKmh: 112, avoidTolls: true };
+  // Truck profile (metric for TomTom): 80,000 lb, 13 ft 9 in, 70 mph, ~72 ft combo.
+  const TRUCK = { weightKg: 36287, heightM: 4.19, widthM: 2.6, lengthM: 22, maxKmh: 112 };
+  const AVOID = ['tollRoads', 'unpavedRoads', 'ferries']; // truck and car alike
   const TOL_M = 100;          // how close an incident must be to the route
   const NEAR_M = 5 * C.MI;    // second, shorter warning at 5 miles
   // Arrival: at the destination, or parked close to it.
@@ -111,7 +112,7 @@
       '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh;
     if (heading != null) u += '&vehicleHeading=' + heading; // don't plan a U-turn for a moving vehicle
     if (alternatives) u += '&maxAlternatives=' + alternatives;
-    if (TRUCK.avoidTolls) u += '&avoid=tollRoads';
+    u += AVOID.map(a => '&avoid=' + a).join('');
     const j = await api(u);
     if (!j.routes || !j.routes.length) throw new Error(truck ? 'No truck route found' : 'No route found');
     return j.routes.map(rt => {
@@ -152,7 +153,7 @@
       options.forEach(o => { o.from = from; });
       S.options = options; pick(0);
       const rt = S.route;
-      msg('planMsg', 'From ' + from.label + ' to ' + to.label + (rt.truck ? '. Truck route, no tolls.' : '. Car route, no tolls.'));
+      msg('planMsg', 'From ' + from.label + ' to ' + to.label + (rt.truck ? '. Truck route' : '. Car route') + ', avoiding tolls, unpaved roads and ferries.');
       $('depart').disabled = false;
     } catch (e) { if (gen === S.gen) msg('planMsg', e.message, true); }
   };
