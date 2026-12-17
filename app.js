@@ -8,6 +8,7 @@
   const NEAR_M = 5 * C.MI;    // second, shorter warning at 5 miles
   // Arrival: at the destination, or parked close to it.
   const AT_M = 50, ZONE_M = 400, PARK_M = 25, PARK_MS = 20000, NO_REROUTE_M = 800;
+  const REROUTE_GAP_MS = 60000; // at most one new route a minute
 
   const $ = id => document.getElementById(id);
   const store = {
@@ -19,7 +20,7 @@
     key: store.get('ha_key', ''),
     routes: store.get('ha_routes', null),
     route: null, trip: false, alerts: new Map(),
-    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0,
+    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0,
     pollT: null, demoT: null, watchId: null, wake: null, polling: null, apiFail: 0,
     gen: 0 // bumped on plan, depart, end trip and reroute; late replies from an older gen are dropped
   };
@@ -101,12 +102,13 @@
     if (!r) throw new Error('Not found: ' + q);
     return { lat: r.position.lat, lon: r.position.lon, label: r.address.freeformAddress };
   }
-  async function calcRoute(o, d, truck) {
+  async function calcRoute(o, d, truck, heading) {
     let u = 'https://api.tomtom.com/routing/1/calculateRoute/' + o.lat + ',' + o.lon + ':' + d.lat + ',' + d.lon + '/json?key=' + encodeURIComponent(S.key) +
       '&routeType=fastest&traffic=true&computeTravelTimeFor=all&instructionsType=text&language=en-US';
     u += !truck ? '&travelMode=car' : '&travelMode=truck&vehicleCommercial=true' +
       '&vehicleWeight=' + TRUCK.weightKg + '&vehicleHeight=' + TRUCK.heightM + '&vehicleWidth=' + TRUCK.widthM +
       '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh;
+    if (heading != null) u += '&vehicleHeading=' + heading; // don't plan a U-turn for a moving vehicle
     if (TRUCK.avoidTolls) u += '&avoid=tollRoads';
     const j = await api(u);
     const rt = j.routes && j.routes[0];
@@ -194,7 +196,7 @@
     if (!S.route) return;
     readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark();
-    S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0;
+    S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0;
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
     $('banner').className = 'ok'; $('bTitle').textContent = 'Trip started'; $('bDist').textContent = ''; $('bText').textContent = 'Watching the road with you.';
     speak('Trip started. Watching the road with you.');
@@ -220,7 +222,7 @@
   function startGps() {
     if (!navigator.geolocation) { $('gps').textContent = 'No GPS'; return; }
     S.watchId = navigator.geolocation.watchPosition(p => {
-      onFix({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, acc: p.coords.accuracy });
+      onFix({ lat: p.coords.latitude, lon: p.coords.longitude, speed: p.coords.speed, heading: p.coords.heading, acc: p.coords.accuracy });
     }, e => { $('gps').textContent = 'GPS error: ' + e.message; }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
   }
   function startDemo() {
@@ -242,7 +244,7 @@
     const left = Math.max(0, rt.total - S.along);
     const toDest = C.hav(p, rt.pts[rt.pts.length - 1]);
     // Near the destination, leaving the route is normal (lots, docks, side entrances): don't reroute.
-    if (r.d > 300 && !(left < NO_REROUTE_M && toDest < NO_REROUTE_M)) { S.offCount++; if (S.offCount >= 3) reroute(); }
+    if (r.d > 300 && !(p.acc > 100) && !(left < NO_REROUTE_M && toDest < NO_REROUTE_M)) { S.offCount++; if (S.offCount >= 3) reroute(); }
     $('gps').textContent = p.demo ? 'DEMO position' : 'GPS ok' + (p.acc ? ' (' + Math.round(p.acc) + ' m)' : '');
     $('sLeft').textContent = Math.round(left / C.MI);
     const mins = rt.time * (left / rt.total) / 60; const eta = new Date(Date.now() + mins * 60000);
@@ -272,17 +274,18 @@
     msg('planMsg', 'You have arrived. Trip ended.');
     speak('You have arrived.');
   }
+  // Silent: no voice and no banner. Hazards already announced stay announced.
   async function reroute() {
-    if (Date.now() - S.lastReroute < 120000 || !S.pos) return;
+    if (Date.now() - S.lastReroute < REROUTE_GAP_MS || !S.pos) return;
     S.lastReroute = Date.now(); S.offCount = 0;
-    const gen = S.gen;
+    const gen = S.gen, p = S.pos;
+    const heading = p.speed > 2 && p.heading >= 0 ? Math.round(p.heading) % 360 : null;
     try {
-      const rt = await calcRoute({ lat: S.pos.lat, lon: S.pos.lon }, S.route.dest, S.route.truck);
+      const rt = await calcRoute({ lat: p.lat, lon: p.lon }, S.route.dest, S.route.truck, heading);
       if (gen !== S.gen) return;
       S.gen++; // polls still running for the old route no longer count
-      rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.alerts = new Map();
-      $('banner').className = 'yel'; $('bTitle').textContent = 'Rerouted'; $('bDist').textContent = ''; $('bText').textContent = 'New route calculated.'; S.sysUntil = Date.now() + 8000;
-      speak('Rerouted.'); poll();
+      rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.reroutedAt = Date.now();
+      poll();
     } catch (e) { if (gen === S.gen) $('chk').textContent = 'Reroute failed: ' + e.message; }
   }
 
@@ -299,7 +302,8 @@
       lastIncidents = found;
       const live = new Set(lastIncidents.map(i => i.id));
       for (const id of [...S.alerts.keys()]) if (!live.has(id)) S.alerts.delete(id); // cleared upstream: forget it
-      S.apiFail = 0; $('chk').textContent = 'Checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      S.apiFail = 0; $('chk').textContent = 'Checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+        (Date.now() - S.reroutedAt < 120000 ? ', route updated' : '');
       evaluate();
     } catch (e) {
       if (gen !== S.gen) return;
