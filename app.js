@@ -4,9 +4,10 @@
 
   // Truck profile (metric for TomTom): 80,000 lb, 13 ft 9 in, 70 mph, ~72 ft combo.
   const TRUCK = { weightKg: 36287, heightM: 4.19, widthM: 2.6, lengthM: 22, maxKmh: 112 };
-  const AVOID = ['tollRoads', 'unpavedRoads', 'ferries']; // truck and car alike
-  // request value: [response value, wording]
-  const SECTIONS = { toll: ['TOLL', 'toll roads'], tollVignette: ['TOLL_VIGNETTE', 'toll roads'], unpaved: ['UNPAVED', 'unpaved roads'], ferry: ['FERRY', 'ferries'] };
+  // TomTom 'avoid' value: its checkbox and short name. Truck and car alike.
+  const AVOID = { tollRoads: ['avoidTolls', 'tolls'], unpavedRoads: ['avoidUnpaved', 'unpaved roads'], ferries: ['avoidFerries', 'ferries'] };
+  // request value: [response value, wording, 'avoid' value it belongs to]
+  const SECTIONS = { toll: ['TOLL', 'toll roads', 'tollRoads'], tollVignette: ['TOLL_VIGNETTE', 'toll roads', 'tollRoads'], unpaved: ['UNPAVED', 'unpaved roads', 'unpavedRoads'], ferry: ['FERRY', 'ferries', 'ferries'] };
   const TOL_M = 100;          // how close an incident must be to the route
   const NEAR_M = 5 * C.MI;    // second, shorter warning at 5 miles
   // Arrival: at the destination, or parked close to it.
@@ -25,67 +26,111 @@
     key: store.get('ha_key', ''),
     routes: store.get('ha_routes', null),
     route: null, options: [], trip: false, alerts: new Map(),
-    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0, lastOk: 0, planned: null, off: false, rerouting: false, tripNo: 0,
+    park: null, parkT: null, along: 0, lastSeg: 0, pos: null, offCount: 0, lastReroute: 0, reroutedAt: 0, lastOk: 0, planned: null, off: false, rerouting: false, tripNo: 0, typed: {},
     fixAt: 0, gpsFail: false, fixT: null,
     pollT: null, demoT: null, watchId: null, wake: null, polling: null, apiFail: 0,
     gen: 0 // bumped on plan, depart, end trip and reroute; late replies from an older gen are dropped
   };
   if (!S.routes) { S.routes = []; store.set('ha_routes', S.routes); }
-  const defaults = { truck: true, look: 50, poll: 180, voice: true, demo: false, demoSpeed: 30,
+  const defaults = { truck: true, gps: true, avoid: { tollRoads: true, unpavedRoads: true, ferries: true }, look: 50, poll: 180, voice: true, demo: false, demoSpeed: 30,
     kinds: { crash: true, closure: true, lane: true, jam: true, stalled: true, hazard: true, work: false } };
   const cfg = Object.assign({}, defaults, store.get('ha_cfg', {}));
   cfg.kinds = Object.assign({}, defaults.kinds, cfg.kinds || {});
+  cfg.avoid = Object.assign({}, defaults.avoid, cfg.avoid || {});
+  // Saved with each route. The demo settings are left out so a real trip can never start as a demo.
+  const ROUTE_SETTINGS = ['truck', 'avoid', 'look', 'poll', 'voice', 'kinds'];
 
   // ---------- setup UI ----------
   function fillSaved() {
     const sel = $('saved'); sel.innerHTML = '';
-    const o0 = document.createElement('option'); o0.value = ''; o0.textContent = '(new route)'; sel.appendChild(o0);
+    const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'None'; sel.appendChild(o0);
     S.routes.forEach((r, i) => { const o = document.createElement('option'); o.value = i; o.textContent = r.name; sel.appendChild(o); });
   }
   function loadCfgUi() {
-    $('key').value = S.key; $('truck').checked = cfg.truck; $('look').value = cfg.look; $('poll').value = cfg.poll;
+    $('truck').checked = cfg.truck; $('useGps').checked = cfg.gps;
+    Object.keys(AVOID).forEach(a => { $(AVOID[a][0]).checked = !!cfg.avoid[a]; });
+    $('look').value = cfg.look; $('poll').value = cfg.poll;
     $('voice').checked = cfg.voice; $('demo').checked = cfg.demo; $('demoSpeed').value = cfg.demoSpeed;
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.checked = !!cfg.kinds[k]; });
   }
   function readCfgUi() {
     cfg.look = Math.max(5, +$('look').value || 50); cfg.poll = Math.max(30, +$('poll').value || 180);
-    cfg.truck = $('truck').checked;
+    cfg.truck = $('truck').checked; cfg.gps = $('useGps').checked;
+    Object.keys(AVOID).forEach(a => { cfg.avoid[a] = $(AVOID[a][0]).checked; });
     cfg.voice = $('voice').checked; cfg.demo = $('demo').checked; cfg.demoSpeed = Math.max(1, +$('demoSpeed').value || 30);
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) cfg.kinds[k] = e.checked; });
     store.set('ha_cfg', cfg);
   }
-  fillSaved(); loadCfgUi(); selectSaved(0);
+  $('key').value = S.key; fillSaved(); loadCfgUi(); if (S.routes.length) selectSaved(0);
 
   function selectSaved(i) {
     const r = S.routes[i];
     $('saved').value = r ? String(i) : '';
-    if (r) { $('from').value = r.from; $('to').value = r.to; }
+    S.lastName = r ? r.name : '';
+    $('from').value = r ? r.from : ''; $('to').value = r ? r.to : '';
+    S.typed = {};
+    // None, or a route saved before settings were kept with it, gets every default: nothing carries over from the last route.
+    const set = JSON.parse(JSON.stringify(Object.assign({}, defaults, r && r.set)));
+    cfg.gps = !(r && r.from); // a saved From address is the start; without one, use the current location
+    for (const k of ROUTE_SETTINGS) if (set[k] !== undefined) cfg[k] = k === 'kinds' || k === 'avoid' ? Object.assign({}, defaults[k], set[k]) : set[k];
+    store.set('ha_cfg', cfg); loadCfgUi();
   }
-  $('saved').onchange = () => { const v = $('saved').value; if (v === '') { $('from').value = ''; $('to').value = ''; } else selectSaved(+v); invalidatePlan(); };
+  $('saved').onchange = () => { const v = $('saved').value; selectSaved(v === '' ? -1 : +v); invalidatePlan(); };
   // Anything that changes the trip drops the plan, so DEPART can never start an old one.
   function invalidatePlan(note) {
     const had = S.route || $('planMsg').textContent === 'Planning...';
     S.gen++; S.route = null; S.planned = null; $('depart').disabled = true; clearOptions();
     if (had) msg('planMsg', note || 'Tap Plan route again.');
   }
+  // ---------- last typed addresses ----------
+  const HISTORY = 4;
+  const hist = Object.assign({ from: [], to: [] }, store.get('ha_hist', {}));
+  // Keeps an address the user typed; ones filled in from a saved route or the GPS are not added.
+  function remember(id) {
+    const v = $(id).value.trim(); if (!v || !S.typed[id]) return;
+    hist[id] = [v, ...hist[id].filter(x => x.toLowerCase() !== v.toLowerCase())].slice(0, HISTORY); store.set('ha_hist', hist);
+  }
+  ['from', 'to'].forEach(id => {
+    const el = $(id), box = $(id + 'Hist'), hide = () => box.classList.add('hide');
+    const show = () => {
+      box.innerHTML = ''; if (!hist[id].length) return hide();
+      hist[id].forEach(v => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = v;
+        b.onclick = () => { el.value = v; el.dispatchEvent(new Event('input')); hide(); };
+        box.appendChild(b);
+      });
+      box.classList.remove('hide');
+    };
+    box.onmousedown = e => e.preventDefault(); // keep the text box focused, so the list is still there for the tap
+    el.addEventListener('focus', show); el.addEventListener('click', show); el.addEventListener('blur', hide);
+    el.addEventListener('input', () => { S.typed[id] = true; hide(); });
+  });
+  // A typed From address is the start, so it turns off "Start from my current location".
+  $('from').addEventListener('input', () => { if ($('from').value.trim()) { $('useGps').checked = false; readCfgUi(); } });
   // Typed addresses are no longer the saved route, so the list must not still show it: picking it again would do nothing.
-  ['from', 'to'].forEach(id => $(id).addEventListener('input', () => { $('saved').value = ''; invalidatePlan(); }));
-  $('useGps').addEventListener('change', () => invalidatePlan());
+  ['from', 'to'].forEach(id => $(id).addEventListener('input', () => { $('saved').value = ''; S.lastName = ''; invalidatePlan(); }));
+  // The route stays selected, so it can still be deleted or saved again with the new setting.
+  function settingChanged() { readCfgUi(); if ($('saved').value !== '') msg('planMsg', 'Setting changed. Tap Save route to keep it with this route.'); }
+  $('useGps').addEventListener('change', () => { settingChanged(); invalidatePlan(); });
+  Object.values(AVOID).forEach(([id]) => $(id).addEventListener('change', () => { settingChanged(); invalidatePlan('Tap Plan route to use this setting.'); }));
   $('save').onclick = () => {
     const from = $('from').value.trim(), to = $('to').value.trim();
-    if (!from || !to) return msg('planMsg', 'Enter From and To first.', true);
-    const name = (prompt ? prompt('Name for this route:', from.split(',')[0] + ' to ' + to.split(',')[0]) : null);
+    readCfgUi();
+    if (!to || (!from && !cfg.gps)) return msg('planMsg', cfg.gps ? 'Enter To first.' : 'Enter From and To first.', true);
+    const name = (prompt ? prompt('Name for this route:', S.lastName || (cfg.gps ? 'Current Location' : from.split(',')[0]) + ' to ' + to.split(',')[0]) : null);
     if (!name) return;
     const same = r => r.name.trim().toLowerCase() === name.trim().toLowerCase(), n = S.routes.filter(same).length;
-    if (n && !confirm('Replace ' + (n > 1 ? 'all ' + n + ' saved routes' : 'saved route') + ' named "' + name + '" with these addresses?')) return;
+    if (n && !confirm('Replace ' + (n > 1 ? 'all ' + n + ' saved routes' : 'saved route') + ' named "' + name + '" with these addresses and settings?')) return;
     S.routes = S.routes.filter(r => !same(r));
-    S.routes.push({ name, from, to }); store.set('ha_routes', S.routes); fillSaved(); selectSaved(S.routes.length - 1);
-    msg('planMsg', 'Saved.');
+    const set = JSON.parse(JSON.stringify(Object.fromEntries(ROUTE_SETTINGS.map(k => [k, cfg[k]]))));
+    remember('from'); remember('to');
+    S.routes.push({ name, from, to, set }); store.set('ha_routes', S.routes); fillSaved(); selectSaved(S.routes.length - 1);
+    msg('planMsg', 'Saved with its settings.');
   };
   $('del').onclick = () => {
-    const v = $('saved').value; if (v === '') return;
+    const v = $('saved').value; if (v === '') return msg('planMsg', 'Pick a saved route to delete first.', true);
     if (!confirm('Delete saved route "' + S.routes[+v].name + '"?')) return;
-    S.routes.splice(+v, 1); store.set('ha_routes', S.routes); fillSaved(); $('from').value = ''; $('to').value = ''; invalidatePlan();
+    S.routes.splice(+v, 1); store.set('ha_routes', S.routes); fillSaved(); selectSaved(-1); invalidatePlan();
   };
   $('saveKey').onclick = () => { S.key = $('key').value.trim(); store.set('ha_key', S.key); msg('keyMsg', S.key ? 'Key saved on this device.' : 'Key cleared.'); };
   $('testKey').onclick = async () => {
@@ -93,11 +138,12 @@
     try { const g = await geocode('Birmingham, AL'); msg('keyMsg', 'Key works: found ' + g.label); }
     catch (e) { msg('keyMsg', 'Key test failed: ' + e.message, true); }
   };
-  ['look', 'poll', 'voice', 'demo', 'demoSpeed'].forEach(id => $(id).addEventListener('change', readCfgUi));
-  Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.addEventListener('change', readCfgUi); });
+  ['look', 'poll', 'voice'].forEach(id => $(id).addEventListener('change', settingChanged));
+  ['demo', 'demoSpeed'].forEach(id => $(id).addEventListener('change', readCfgUi));
+  Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.addEventListener('change', settingChanged); });
   // A route planned for the other vehicle type must not be driven: make the user plan again.
   $('truck').addEventListener('change', () => {
-    readCfgUi(); invalidatePlan('Tap Plan route to use this setting.');
+    settingChanged(); invalidatePlan('Tap Plan route to use this setting.');
   });
   $('testAlert').onclick = () => { unlockAudio(); raise({ kind: 'crash', title: 'Crash ahead', dist: '12 mi', text: 'Test only.', speak: 'Crash ahead in 12 miles. This is a test.', sys: true }, true); };
 
@@ -122,8 +168,16 @@
     if (!r) throw new Error('Not found: ' + q);
     return { lat: r.position.lat, lon: r.position.lon, label: r.address.freeformAddress };
   }
+  // Address at a position, or '' if there is none: the route itself only needs the position.
+  async function addressAt(p) {
+    try {
+      const d = await api('https://api.tomtom.com/search/2/reverseGeocode/' + p.lat + ',' + p.lon + '.json?key=' + encodeURIComponent(S.key));
+      return d.addresses[0].address.freeformAddress || '';
+    } catch (e) { return ''; }
+  }
   // Returns the best route first, then up to `alternatives` others.
-  async function calcRoute(o, d, truck, heading, alternatives) {
+  async function calcRoute(o, d, truck, avoid, heading, alternatives) {
+    const sections = Object.entries(SECTIONS).filter(([, v]) => avoid.includes(v[2]));
     let u = 'https://api.tomtom.com/routing/1/calculateRoute/' + o.lat + ',' + o.lon + ':' + d.lat + ',' + d.lon + '/json?key=' + encodeURIComponent(S.key) +
       '&routeType=fastest&traffic=true&computeTravelTimeFor=all&instructionsType=text&language=en-US';
     u += !truck ? '&travelMode=car' : '&travelMode=truck&vehicleCommercial=true' +
@@ -131,8 +185,8 @@
       '&vehicleLength=' + TRUCK.lengthM + '&vehicleMaxSpeed=' + TRUCK.maxKmh;
     if (heading != null) u += '&vehicleHeading=' + heading; // don't plan a U-turn for a moving vehicle
     if (alternatives) u += '&maxAlternatives=' + alternatives;
-    u += AVOID.map(a => '&avoid=' + a).join('');
-    u += Object.keys(SECTIONS).map(t => '&sectionType=' + t).join(''); // 'avoid' is only a preference, so check
+    u += avoid.map(a => '&avoid=' + a).join('');
+    u += sections.map(([t]) => '&sectionType=' + t).join(''); // 'avoid' is only a preference, so check
     const j = await api(u);
     if (!j.routes || !j.routes.length) throw new Error(truck ? 'No truck route found' : 'No route found');
     return j.routes.map(rt => {
@@ -140,8 +194,8 @@
     rt.legs.forEach(l => l.points.forEach(p => pts.push({ lat: p.latitude, lon: p.longitude })));
     const spans = C.buildRoadSpans(rt.guidance && rt.guidance.instructions, rt.summary.lengthInMeters);
     const roads = C.mainRoads(rt.guidance && rt.guidance.instructions, rt.summary.lengthInMeters);
-    const uses = [...new Set((rt.sections || []).map(x => Object.values(SECTIONS).find(v => v[0] === x.sectionType)).filter(Boolean).map(v => v[1]))];
-    return { uses, truck, roads, pts, spans, cum: C.buildCum(pts, rt.summary.lengthInMeters), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
+    const uses = [...new Set((rt.sections || []).map(x => sections.find(([, v]) => v[0] === x.sectionType)).filter(Boolean).map(([, v]) => v[1]))];
+    return { uses, truck, avoid, roads, pts, spans, cum: C.buildCum(pts, rt.summary.lengthInMeters), total: rt.summary.lengthInMeters, time: rt.summary.travelTimeInSeconds, delay: rt.summary.trafficDelayInSeconds || 0, dest: d };
     });
   }
   async function fetchIncidents(boxes) {
@@ -160,16 +214,21 @@
   $('plan').onclick = async () => {
     readCfgUi(); S.key = $('key').value.trim(); store.set('ha_key', S.key);
     const gen = ++S.gen;
-    $('depart').disabled = true; clearOptions(); msg('planMsg', 'Planning...');
+    $('depart').disabled = true; clearOptions();
+    if (!$('to').value.trim() || (!cfg.gps && !$('from').value.trim())) { S.route = null; return msg('planMsg', cfg.gps ? 'Enter To first.' : 'Enter From and To first.', true); }
+    msg('planMsg', 'Planning...');
     try {
       const to = await geocode($('to').value.trim());
       if (gen !== S.gen) return;
+      remember('to');
       let from;
       if ($('useGps').checked) {
-        const p = await getFix(); from = { lat: p.lat, lon: p.lon, label: 'Current location' };
-      } else from = await geocode($('from').value.trim());
-      if (gen !== S.gen) return;
-      const options = await calcRoute(from, to, cfg.truck, null, 2);
+        const p = await getFix(); if (gen !== S.gen) return;
+        const label = await addressAt(p); if (gen !== S.gen) return;
+        from = { lat: p.lat, lon: p.lon, label: label || 'Current location' };
+        $('from').value = label; S.typed.from = false; // can now be saved with the route
+      } else { from = await geocode($('from').value.trim()); if (gen !== S.gen) return; remember('from'); }
+      const options = await calcRoute(from, to, cfg.truck, Object.keys(AVOID).filter(a => cfg.avoid[a]), null, 2);
       if (gen !== S.gen) return;
       options.forEach(o => { o.from = from; });
       S.options = options; S.places = 'From ' + from.label + ' to ' + to.label; pick(0);
@@ -183,7 +242,7 @@
     const rt = S.options[i]; if (!rt) return;
     S.route = rt;
     msg('planMsg', S.places + (rt.truck ? '. Truck route' : '. Car route') +
-      (rt.uses.length ? '. WARNING: this route still uses ' + rt.uses.join(' and ') + '.' : ', avoiding tolls, unpaved roads and ferries.'), rt.uses.length > 0);
+      (rt.uses.length ? '. WARNING: this route still uses ' + rt.uses.join(' and ') + '.' : rt.avoid.length ? ', avoiding ' + rt.avoid.map(a => AVOID[a][1]).join(', ').replace(/, ([^,]*)$/, ' and $1') + '.' : '.'), rt.uses.length > 0);
     $('sum').innerHTML = '<div><b>' + Math.round(rt.total / C.MI) + '</b> miles</div><div><b>' + timeText(rt.time) + '</b></div><div>Traffic delay <b>' + Math.round(rt.delay / 60) + '</b> min</div>';
     $('sum').classList.remove('hide');
     showOptions(i); drawMap(i);
@@ -391,7 +450,7 @@
     const gen = S.gen, p = S.pos;
     const heading = p.speed > 2 && p.heading != null && p.heading >= 0 ? Math.round(p.heading) % 360 : null;
     try {
-      const rt = await calcRoute({ lat: p.lat, lon: p.lon }, S.route.dest, S.route.truck, heading).then(list => list[0]);
+      const rt = await calcRoute({ lat: p.lat, lon: p.lon }, S.route.dest, S.route.truck, S.route.avoid, heading).then(list => list[0]);
       if (gen !== S.gen) return;
       S.gen++; // polls still running for the old route no longer count
       rt.from = S.route.from; S.route = rt; S.along = 0; S.lastSeg = 0; S.reroutedAt = Date.now(); S.lastOk = 0; S.off = false; S.rerouting = false;

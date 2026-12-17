@@ -12,28 +12,33 @@
 :root{--bg:#0b0f14;--card:#151b23;--line:#263040;--txt:#eef2f7;--dim:#93a1b5;--red:#e5484d;--org:#ff7a1a;--yel:#ffd60a;--grn:#30a46c;--blu:#3b82f6}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+h1,label,summary,button,option,.chk,#bTitle,::placeholder,label+select{text-transform:capitalize}
 body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .wrap{max-width:560px;margin:0 auto;padding:14px}
 h1{font-size:22px;margin:6px 0 2px}
 .sub{color:var(--dim);font-size:14px;margin-bottom:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
 label{display:block;font-size:13px;color:var(--dim);margin:10px 0 4px}
-input[type=text],input[type=password],input[type=number],select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0e141b;color:var(--txt);font-size:16px}
+input[type=text],input[type=password],input[type=number],select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0e141b;color:var(--txt);font-family:inherit;font-size:16px}
+label[for=saved]{font-size:16px;color:var(--txt)}
+label[for=from],label[for=to]{font-size:20px;font-weight:700;color:var(--txt)}
 button{font:inherit;border:0;border-radius:12px;padding:13px 16px;background:#243044;color:var(--txt);cursor:pointer}
 button.pri{background:var(--blu);font-weight:600}
 button.go{background:var(--grn);font-weight:700;font-size:22px;width:100%;padding:20px}
 button.stop{background:var(--red);font-weight:700}
 button:disabled{opacity:.4}
+.hist{border:1px solid var(--line);border-radius:10px;margin-top:4px;overflow:hidden}
+.hist button{display:block;width:100%;text-align:left;text-transform:none;border-radius:0;border-bottom:1px solid var(--line)}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .row>*{flex:1}
-.chk{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:15px;color:var(--txt)}
+.chk{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:16px;color:var(--txt)}
 .chk input{width:22px;height:22px}
 .msg{font-size:14px;color:var(--dim);margin-top:8px;min-height:20px}
 .msg.err{color:#ff8a8e}
 .sum{display:flex;gap:14px;flex-wrap:wrap;font-size:15px}
 .sum b{font-size:20px}
 details summary{cursor:pointer;font-weight:600}
-.opt{display:block;width:100%;text-align:left;margin-top:8px;font-size:15px;border:2px solid transparent}
+.opt{display:block;width:100%;text-align:left;text-transform:none;margin-top:8px;font-size:15px;border:2px solid transparent}
 .opt.sel{border-color:var(--blu)}
 #map{position:relative;height:240px;overflow:hidden;border-radius:10px;margin-top:10px;background:#dfe5ea}
 #map img{position:absolute;width:256px;height:256px;max-width:none}
@@ -79,11 +84,13 @@ details summary{cursor:pointer;font-weight:600}
     <label for="saved">Saved routes</label>
     <select id="saved"></select>
     <label for="from">From</label>
-    <input id="from" type="text" placeholder="Address or city">
-    <div class="chk"><input id="useGps" type="checkbox"><span>Start from my current location</span></div>
+    <input id="from" type="text" autocomplete="off" placeholder="Address or city">
+    <div id="fromHist" class="hist hide"></div>
+    <div class="chk"><input id="useGps" type="checkbox" checked><span>Start from my current location</span></div>
     <label for="to">To</label>
-    <input id="to" type="text" placeholder="Address or city">
-    <div class="chk"><input id="truck" type="checkbox" checked><span>Tractor trailer routing</span></div>
+    <input id="to" type="text" autocomplete="off" placeholder="Address or city">
+    <div id="toHist" class="hist hide"></div>
+    <div class="chk"><input id="truck" type="checkbox" checked><span>Tractor Trailer Routing</span></div>
     <div class="row">
       <button class="pri" id="plan">Plan route</button>
       <button id="save">Save route</button>
@@ -112,8 +119,11 @@ details summary{cursor:pointer;font-weight:600}
       <div class="chk"><input id="k_hazard" type="checkbox" checked><span>Ice, flooding, fog, wind, dangerous conditions</span></div>
       <div class="chk"><input id="k_work" type="checkbox"><span>All road work</span></div>
       <div class="chk"><input id="voice" type="checkbox" checked><span>Spoken alerts</span></div>
-      <label for="avoidTolls">Truck settings</label>
-      <div class="msg">Tractor trailer routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Both avoid toll roads, unpaved roads and ferries. Change in app.js (TRUCK, AVOID).</div>
+      <label>Route settings</label>
+      <div class="chk"><input id="avoidTolls" type="checkbox" checked><span>Avoid Toll Roads</span></div>
+      <div class="chk"><input id="avoidUnpaved" type="checkbox" checked><span>Avoid Unpaved Roads</span></div>
+      <div class="chk"><input id="avoidFerries" type="checkbox" checked><span>Avoid Ferries</span></div>
+      <div class="msg">Tractor Trailer Routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Save route keeps these settings with the route.</div>
       <div class="chk"><input id="demo" type="checkbox"><span>Demo drive (simulate movement, for testing)</span></div>
       <label for="demoSpeed">Demo speed (x real time)</label>
       <input id="demoSpeed" type="number" min="1" max="200" value="30">
