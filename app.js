@@ -68,13 +68,17 @@
     S.gen++; S.route = null; S.planned = null; $('depart').disabled = true; clearOptions();
     if (had) msg('planMsg', note || 'Tap Plan route again.');
   }
-  ['from', 'to'].forEach(id => $(id).addEventListener('input', () => invalidatePlan()));
+  // Typed addresses are no longer the saved route, so the list must not still show it: picking it again would do nothing.
+  ['from', 'to'].forEach(id => $(id).addEventListener('input', () => { $('saved').value = ''; invalidatePlan(); }));
   $('useGps').addEventListener('change', () => invalidatePlan());
   $('save').onclick = () => {
     const from = $('from').value.trim(), to = $('to').value.trim();
     if (!from || !to) return msg('planMsg', 'Enter From and To first.', true);
     const name = (prompt ? prompt('Name for this route:', from.split(',')[0] + ' to ' + to.split(',')[0]) : null);
     if (!name) return;
+    const same = r => r.name.trim().toLowerCase() === name.trim().toLowerCase(), n = S.routes.filter(same).length;
+    if (n && !confirm('Replace ' + (n > 1 ? 'all ' + n + ' saved routes' : 'saved route') + ' named "' + name + '" with these addresses?')) return;
+    S.routes = S.routes.filter(r => !same(r));
     S.routes.push({ name, from, to }); store.set('ha_routes', S.routes); fillSaved(); selectSaved(S.routes.length - 1);
     msg('planMsg', 'Saved.');
   };
