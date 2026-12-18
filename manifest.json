@@ -1,6 +1,6 @@
 {
-  "name": "Haul Alerts",
-  "short_name": "Haul Alerts",
+  "name": "Traffic Scout",
+  "short_name": "Traffic Scout",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0b0f14",

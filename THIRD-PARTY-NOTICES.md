@@ -13,4 +13,4 @@ Map images, routes, address lookups and traffic incidents come from TomTom's onl
 - Terms TomTom requires for end users: https://www.tomtom.com/en_gb/thirdpartyproductterms/
 - Parts of TomTom's data may come from sources under the Open Database License (ODbL). That data stays under its own license.
 
-TomTom is a trademark of its owner. Haul Alerts is an independent app. It is not made, sponsored or endorsed by TomTom.
+TomTom is a trademark of its owner. Traffic Scout is an independent app. It is not made, sponsored or endorsed by TomTom.
