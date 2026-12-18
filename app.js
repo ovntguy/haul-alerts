@@ -484,9 +484,9 @@
   }
   // Says once when the app can no longer watch the road, and once when it can again. Silence must never mean "broken".
   const WARN = {
-    gps: ['Location lost. Hazards ahead may be missed.', 'Location is back.'],
+    gps: ['GPS lost. Hazards ahead may be missed.', 'GPS is back.'],
     route: ['Off route. Hazards on this road are not being checked.', 'Watching your route again.'],
-    offline: ['Traffic alerts are offline.', 'Traffic alerts are back.']
+    offline: ['Alerts offline. Traffic cannot be checked.', 'Alerts are back online.']
   };
   function warnings() {
     const now = {
@@ -708,15 +708,15 @@
   // We do not know where the truck is, so hazard distances mean nothing. Shown even when hazards are listed.
   function lost() {
     if (S.gpsFail || gpsOld())
-      return { cls: 'sys', ic: 'gps', title: 'No GPS', text: 'Your position is not updating, so hazards ahead may be missed.' };
-    if (S.off) return { cls: 'sys', ic: 'route', title: 'Off route', text: 'Hazards are only checked on the old route.' };
+      return { cls: 'sys', ic: 'gps', title: 'No GPS', text: S.gpsDenied ? 'Location is not allowed for this app. Once parked, allow it in your phone settings.' : 'Your position stopped updating, so hazards ahead may be missed. The app keeps trying.' };
+    if (S.off) return { cls: 'sys', ic: 'route', title: 'Off route', text: 'No new route yet, so hazards on this road are not checked. The app keeps trying.' };
     return null;
   }
   // What to say when no hazard is listed. "Route clear" needs a known position and a recent successful check.
   function quiet() {
     const l = lost(); if (l) return l;
     if (S.rerouting) return { cls: '', title: 'Rerouting', text: 'Getting a new route.' };
-    if (S.apiFail || stale()) return { cls: 'sys', ic: 'net', title: 'Alerts offline', text: 'Cannot check for hazards right now.' + (S.lastOk ? ' Last checked ' + clock(S.lastOk) + '.' : '') };
+    if (S.apiFail || stale()) return { cls: 'sys', ic: 'net', title: 'Alerts offline', text: 'Traffic cannot be checked, usually because of weak signal.' + (S.lastOk ? ' Last checked ' + clock(S.lastOk) + '.' : '') + ' The app keeps trying.' };
     if (!S.pos) return { cls: '', title: 'Waiting for GPS', text: 'Finding your position.' };
     if (!S.lastOk) return { cls: '', title: 'Checking route', text: 'Waiting for the first traffic check.' };
     const t = 'Nothing reported for the next ' + cfg.look + ' miles.';
@@ -737,7 +737,7 @@
     const { inc, d } = ahead[0], dt = C.delayText(inc.delaySec);
     setBanner(C.severity(inc), inc.label + ' ahead', fmtMi(d),
       [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road && roadText(inc), routeWarning()].filter(Boolean).join('  |  '), worstAhead(ahead),
-      S.apiFail || stale() ? 'Offline. ' + (S.lastOk ? 'Last checked ' + clock(S.lastOk) : 'Not checked yet') : '', ICON[inc.kind] ? inc.kind : 'other');
+      S.apiFail || stale() ? 'Alerts offline. ' + (S.lastOk ? 'Last checked ' + clock(S.lastOk) : 'Not checked yet') : '', ICON[inc.kind] ? inc.kind : 'other');
   }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
