@@ -90,12 +90,15 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
 .step::after{content:'';flex:1;height:1px;background:#3a475a}
 .card>.step:first-child{margin-top:0}
 .sect{font-size:16px;margin:16px 0 8px}
-#mapBox{position:relative;overflow:hidden} /* the countdown panel rises from behind the map edge, never over what is below */
+#mapBox{position:relative;overflow:hidden} /* the countdown panel slides out from under the map's bottom edge */
 /* countdown: a panel along the map's bottom edge, so the highlighted route stays clear above it */
 /* the frame grows by the panel's height, so the routes drawn above it are never covered */
-#mapBox.counting #map{height:324px}
-#cd{position:absolute;left:0;right:0;bottom:0;height:84px;border-radius:0 0 10px 10px;background:#0b0f14;display:flex;align-items:center;gap:14px;padding:10px 14px;cursor:pointer;animation:cdIn .3s cubic-bezier(.16,1,.3,1)}
-@keyframes cdIn{from{transform:translateY(100%);opacity:0}}
+/* the panel sits below the map and is as tall as its text needs, so large phone text never gets cut off */
+#mapBox #map{z-index:1}
+#mapBox.counting #map{border-radius:10px 10px 0 0}
+#cd.wait{visibility:hidden}
+#cd{position:relative;min-height:84px;border-radius:0 0 10px 10px;background:#0b0f14;display:flex;align-items:center;gap:14px;padding:10px 14px;cursor:pointer;animation:cdIn .3s cubic-bezier(.16,1,.3,1)}
+@keyframes cdIn{from{transform:translateY(-100%);opacity:0}}
 .cdDial{position:relative;flex:none;width:64px;height:64px}
 .cdDial svg{width:64px;height:64px;transform:rotate(-90deg)}
 .cdDial circle{fill:none;stroke-width:5}
