@@ -31,11 +31,17 @@ button.stop{background:var(--stop);font-weight:700}
 /* a planned route keeps DEPART in view while its options and map are looked over */
 #depart:not(:disabled){position:sticky;bottom:max(10px,env(safe-area-inset-bottom));z-index:2;box-shadow:0 6px 24px #000c}
 button:disabled{opacity:.4}
+/* DEPART appears once there is a route to start */
+#depart:disabled{display:none}
 #quicks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .quick{min-height:88px;padding:14px 10px;text-transform:none;border:2px solid var(--edge);overflow-wrap:anywhere}
 .quick b{display:block;font-size:20px;line-height:1.2}
 .quick span{display:block;font-size:14px;margin-top:4px}
 .quick.set{background:var(--go);border-color:var(--go)}
+/* a button with no route yet is a slot to fill, not a go button */
+.quick:not(.set){background:transparent;border-style:dashed;color:var(--dim)}
+.quick:not(.set) b{color:var(--txt)}
+.adv{border-top:1px solid var(--line);margin-top:20px}
 #quickPick{margin-top:8px}
 .hist{border:1px solid var(--line);border-radius:10px;margin-top:4px;overflow:hidden}
 .hist button{display:block;width:100%;text-align:left;text-transform:none;border-radius:0;border-bottom:1px solid var(--line)}
@@ -161,6 +167,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
   <div id="quickPick" class="hist hide"></div>
 
   <div class="card">
+    <details id="planBox" open><summary id="planSum">Plan a route</summary>
     <div class="step" aria-hidden="true"><span>1</span></div>
     <label for="saved">Saved routes</label>
     <select id="saved"></select>
@@ -181,6 +188,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
     <div id="options"></div>
     <div id="mapBox"><div id="map" class="hide"></div>
       <div id="cd" class="hide" role="timer"><div id="cdTitle">Highlighted Route Begins In</div><div id="cdNum">5</div><div id="cdHint"></div></div></div>
+    </details>
   </div>
 
   <button class="go" id="depart" disabled>DEPART</button>
@@ -208,6 +216,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
       <label class="chk"><input id="avoidUnpaved" type="checkbox" checked><span>Avoid Unpaved Roads</span></label>
       <label class="chk"><input id="avoidFerries" type="checkbox" checked><span>Avoid Ferries</span></label>
       <p class="hint">Tractor Trailer Routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Save route keeps these settings with the route.</p>
+      <details class="adv"><summary>Advanced</summary>
       <h2 class="grp">Quick Routes</h2>
       <label for="qName0">First button name</label>
       <input id="qName0" type="text" autocomplete="off" maxlength="30">
@@ -222,6 +231,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
       <label class="chk"><input id="demo" type="checkbox"><span>Demo drive (simulate movement, for testing)</span></label>
       <label for="demoSpeed">Demo speed (x real time)</label>
       <input id="demoSpeed" type="number" min="1" max="200" value="30">
+      </details>
     </details>
   </div>
   <div class="card">
@@ -235,9 +245,10 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
         <details><summary>Quick Routes</summary>
           <p><b>Home to Work</b> and <b>Work to Home</b> start a trip you make often with a single tap.</p>
           <ol><li>Save a route for each direction. See <b>Saved Routes</b> below.</li><li>Tap <b>Home to Work</b>. The first time, it asks which saved route to use.</li><li>From then on, tap it to start. The app plans the fastest route and shows it on the map, highlighted in blue. Tap again while it is planning to cancel.</li><li>A 5 second countdown appears over the map. When it reaches zero, the trip starts by itself.</li><li><b>To take a different route,</b> tap the screen to stop the countdown, then tap option A, B or C, or its line on the map. The countdown starts again at 5 for that route.</li></ol>
-          <p><b>Rename or reset:</b> open <b>Settings</b> and find <b>Quick Routes</b>. Reset brings back the original name and lets you choose a route again. It does not delete your saved route.</p>
+          <p><b>Rename or reset:</b> open <b>Settings</b>, then <b>Advanced</b>, and find <b>Quick Routes</b>. Reset brings back the original name and lets you choose a route again. It does not delete your saved route.</p>
                   </details>
         <details><summary>Plan a route</summary>
+          <p>Once a Quick Route is set up, this form is folded away under <b>Plan A Different Route</b>. Tap it to open.</p>
           <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li>Leave <b>Tractor Trailer Routing</b> off for a car. Turn it on for a tractor trailer.</li><li>Tap <b>Plan Route</b> (step 2).</li><li>If you see options A, B and C (step 3), tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>. It stays at the bottom of the screen while you look at the options.</li></ol>
           <p>If you change an address, the vehicle or an Avoid setting, tap <b>Plan Route</b> again before you depart.</p>
           <p><b>Recent addresses:</b> tap From or To to see the last 4 addresses you typed there, then tap one to use it.</p>

@@ -70,6 +70,8 @@
     store.set('ha_cfg', cfg);
   }
   $('key').value = S.key; $('keyBox').open = !S.key; keyState(); fillSaved(); loadCfgUi(); if (S.routes.length) selectSaved(0);
+  // Set up with a key and a Quick Route: the form folds away, so the Quick Routes buttons are the page.
+  if (S.key && quick.some((q, i) => quickRoute(i) >= 0)) { $('planBox').open = false; $('planSum').textContent = 'Plan a different route'; }
 
   function selectSaved(i) {
     const r = S.routes[i];
@@ -110,7 +112,7 @@
   function closePick() { $('quickPick').classList.add('hide'); $('quickPick').innerHTML = ''; }
   function chooseQuick(i) {
     closePick();
-    if (!S.routes.length) return msg('quickMsg', 'No saved routes yet. Enter From and To below, tap Save Route, then tap ' + quick[i].name + ' again.');
+    if (!S.routes.length) { $('planBox').open = true; return msg('quickMsg', 'No saved routes yet. Enter From and To below, tap Save Route, then tap ' + quick[i].name + ' again.'); }
     msg('quickMsg', 'Choose the route for ' + quick[i].name + ':');
     const box = $('quickPick'), add = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; box.appendChild(b); };
     S.routes.forEach(r => add(r.name, () => { quick[i].route = r.name; saveQuick(); closePick(); msg('quickMsg', quick[i].name + ' is ready. Tap it to start.'); $('quick' + i).focus(); }));
@@ -330,7 +332,7 @@
   $('plan').onclick = () => { msg('quickMsg', ''); closePick(); endCountdown(); planRoute(null); };
   // True when a route is ready, false when it failed, nothing when something else replaced it.
   async function planRoute(button) {
-    readCfgUi(); saveKey();
+    readCfgUi(); saveKey(); $('planBox').open = true; // the results and map are inside it
     const gen = ++S.gen; setStarting(button);
     $('depart').disabled = true; clearOptions();
     if (!$('to').value.trim() || (!cfg.gps && !$('from').value.trim())) { S.route = null; setStarting(null); msg('planMsg', cfg.gps ? 'Enter To first.' : 'Enter From and To first.', true); return false; }
