@@ -120,8 +120,8 @@
     closePick();
     if (!S.routes.length) { $('planBox').open = true; return msg('quickMsg', 'No saved routes yet. Enter From and To below, tap Save Route, then tap ' + quick[i].name + ' again.'); }
     msg('quickMsg', 'Choose the route for ' + quick[i].name + ':');
-    const box = $('quickPick'), add = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; box.appendChild(b); };
-    S.routes.forEach(r => add(r.name, () => { quick[i].route = r.name; saveQuick(); closePick(); msg('quickMsg', quick[i].name + ' is ready. Tap it to start.'); $('quick' + i).focus(); }));
+    const box = $('quickPick'), add = (text, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; if (cls) b.className = cls; box.appendChild(b); };
+    S.routes.forEach(r => add(r.name, () => { quick[i].route = r.name; saveQuick(); closePick(); msg('quickMsg', quick[i].name + ' is ready. Tap it to start.'); $('quick' + i).focus(); }, 'name'));
     add('Cancel', () => { closePick(); msg('quickMsg', ''); $('quick' + i).focus(); });
     box.classList.remove('hide');
   }
