@@ -452,8 +452,25 @@
     const urgent = due.some(x => x.inc.kind === 'crash' || x.inc.kind === 'closure');
     chime(urgent); sayAll(due.map(x => C.say(x.inc, x.d)), urgent); buzz(urgent);
   }
+  // Drawn icons, one stroke weight. Hazard kinds from core.js, plus the app's own states.
+  const ICON = {
+    crash: '<path d="M12 3.5 2.8 19.5h18.4z"/><path d="M12 9.5v4.5"/><path d="M12 17v.1"/>',
+    closure: '<circle cx="12" cy="12" r="8.5"/><path d="M7.5 12h9"/>',
+    lane: '<path d="M5 3v18M19 3v18"/><path d="m9 9 6 6M15 9l-6 6"/>',
+    work: '<path d="M10 4h4l4.5 15h-13z"/><path d="M7.6 12h8.8"/><path d="M3 20h18"/>',
+    jam: '<path d="m5 11 1.6-5h10.8L19 11"/><path d="M3.5 11h17v6h-17z"/><path d="M7 17v2.5M17 17v2.5"/>',
+    stalled: '<path d="M14.6 6.4a4 4 0 0 0-5 5L4 17l3 3 5.6-5.6a4 4 0 0 0 5-5L15 12l-2.6-.4L12 9z"/>',
+    hazard: '<path d="M12 3c3.5 4.4 6 7.6 6 10.5a6 6 0 0 1-12 0C6 10.6 8.5 7.4 12 3z"/>',
+    other: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><path d="M12 8v.1"/>',
+    ok: '<circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.4 2.6 2.6 5-5.2"/>',
+    gps: '<path d="M8.4 5.2A6 6 0 0 1 18 10c0 1.6-.6 3.2-1.4 4.6M14 18.6c-1 1.2-2 2-2 2s-6-5.1-6-10.6c0-.9.2-1.7.5-2.5"/><path d="m3 3 18 18"/>',
+    net: '<path d="M4 20v-3M9 20v-6M14 20v-4M19 20V9"/><path d="m3 3 18 18"/>',
+    route: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 16V9.5A3.5 3.5 0 0 1 9.5 6H12M18 8v6.5a3.5 3.5 0 0 1-3.5 3.5H12"/><path d="m3 3 18 18"/>'
+  };
+  const icon = k => ICON[k] ? '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + ICON[k] + '</svg>' : '';
   // One banner write, so no line from an earlier state is left behind.
-  function setBanner(cls, title, dist, text, worst, warn) {
+  function setBanner(cls, title, dist, text, worst, warn, ic) {
+    $('bIcon').innerHTML = icon(ic);
     $('banner').className = cls; $('bTitle').textContent = title; $('bDist').textContent = dist || ''; $('bText').textContent = text || '';
     $('bWorst').textContent = worst ? worst.text : ''; $('bWorst').className = worst ? worst.cls : '';
     $('bWarn').textContent = warn || '';
@@ -461,7 +478,7 @@
   // The test alert: shows the drive screen for a moment with no trip running.
   function raise(a) {
     $('drive').classList.remove('hide'); $('setup').classList.add('hide'); $('demoTag').classList.add('hide');
-    setBanner('org', a.title, a.dist, a.text); $('ahead').innerHTML = '';
+    setBanner('org', a.title, a.dist, a.text, null, '', a.kind); $('ahead').innerHTML = '';
     chime(true); speak(a.speak, true); buzz(true);
     setTimeout(() => { if (!S.trip) { $('drive').classList.add('hide'); $('setup').classList.remove('hide'); } }, 6000);
   }
@@ -494,7 +511,7 @@
     S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; S.rerouteFail = false; S.warned = new Set();
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
     $('demoTag').classList[cfg.demo ? 'remove' : 'add']('hide'); $('ahead').innerHTML = '';
-    setBanner('ok', 'Trip started', '', 'Watching the road with you.');
+    setBanner('ok', 'Trip started', '', 'Watching the road with you.', null, '', 'ok');
     speak((cfg.demo ? 'Demo trip' : 'Trip') + ' started. Watching the road with you.');
     let wake = null;
     try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -673,6 +690,7 @@
     if (!gone && ahead.length === 1) note('Nothing else reported ahead.');
     list.slice(0, SHOWN).forEach(({ inc, d }) => {
       const row = document.createElement('div'); row.className = 'it ' + C.severity(inc);
+      const ic = document.createElement('span'); ic.className = 'ic'; ic.innerHTML = icon(ICON[inc.kind] ? inc.kind : 'other'); row.appendChild(ic);
       const k = document.createElement('span'); k.className = 'k'; const dm = C.delayText(inc.delaySec).replace('about ', '~').replace(' minutes', ' min').replace(' minute', ' min'); const why = C.causeText(inc); k.textContent = inc.label + (why ? ', ' + why : '') + (inc.road ? ' ' + roadText(inc) : '') + (dm ? ' (' + dm + ')' : '');
       const m = document.createElement('span'); m.textContent = gone ? '' : fmtMi(d); // without a position the distances mean nothing
       row.appendChild(k); row.appendChild(m); box.appendChild(row);
@@ -690,19 +708,19 @@
   // We do not know where the truck is, so hazard distances mean nothing. Shown even when hazards are listed.
   function lost() {
     if (S.gpsFail || gpsOld())
-      return { cls: 'org', title: 'No GPS', text: 'Your position is not updating, so hazards ahead may be missed.' };
-    if (S.off) return { cls: 'org', title: 'Off route', text: 'Hazards are only checked on the old route.' };
+      return { cls: 'sys', ic: 'gps', title: 'No GPS', text: 'Your position is not updating, so hazards ahead may be missed.' };
+    if (S.off) return { cls: 'sys', ic: 'route', title: 'Off route', text: 'Hazards are only checked on the old route.' };
     return null;
   }
   // What to say when no hazard is listed. "Route clear" needs a known position and a recent successful check.
   function quiet() {
     const l = lost(); if (l) return l;
     if (S.rerouting) return { cls: '', title: 'Rerouting', text: 'Getting a new route.' };
-    if (S.apiFail || stale()) return { cls: 'org', title: 'Alerts offline', text: 'Cannot check for hazards right now.' + (S.lastOk ? ' Last checked ' + clock(S.lastOk) + '.' : '') };
+    if (S.apiFail || stale()) return { cls: 'sys', ic: 'net', title: 'Alerts offline', text: 'Cannot check for hazards right now.' + (S.lastOk ? ' Last checked ' + clock(S.lastOk) + '.' : '') };
     if (!S.pos) return { cls: '', title: 'Waiting for GPS', text: 'Finding your position.' };
     if (!S.lastOk) return { cls: '', title: 'Checking route', text: 'Waiting for the first traffic check.' };
     const t = 'Nothing reported for the next ' + cfg.look + ' miles.';
-    return { cls: 'ok', title: 'Route clear', text: t };
+    return { cls: 'ok', ic: 'ok', title: 'Route clear', text: t };
   }
   function routeWarning() { return S.route && S.route.uses.length ? 'Route uses ' + S.route.uses.join(', ') : ''; }
   const RANK = { yel: 1, org: 2, red: 3 };
@@ -714,12 +732,12 @@
   function updateBanner(ahead) {
     if (!ahead.length || lost()) {
       const q = quiet();
-      return setBanner(q.cls, q.title, '', [q.text, routeWarning()].filter(Boolean).join('  |  '));
+      return setBanner(q.cls, q.title, '', [q.text, routeWarning()].filter(Boolean).join('  |  '), null, '', q.ic);
     }
     const { inc, d } = ahead[0], dt = C.delayText(inc.delaySec);
     setBanner(C.severity(inc), inc.label + ' ahead', fmtMi(d),
       [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road && roadText(inc), routeWarning()].filter(Boolean).join('  |  '), worstAhead(ahead),
-      S.apiFail || stale() ? 'Offline. ' + (S.lastOk ? 'Last checked ' + clock(S.lastOk) : 'Not checked yet') : '');
+      S.apiFail || stale() ? 'Offline. ' + (S.lastOk ? 'Last checked ' + clock(S.lastOk) : 'Not checked yet') : '', ICON[inc.kind] ? inc.kind : 'other');
   }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

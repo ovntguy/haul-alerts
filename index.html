@@ -9,7 +9,7 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon.svg">
 <style>
-:root{--bg:#0b0f14;--card:#151b23;--line:#263040;--txt:#eef2f7;--dim:#93a1b5;--red:#e5484d;--org:#ff7a1a;--yel:#ffd60a;--grn:#30a46c;--blu:#3b82f6;--edge:#5f7089;--pri:#2563eb;--go:#1c7a4c;--stop:#c5313a}
+:root{--rtxt:#ff5c61;--sys:#a9c1e8;--sysBg:#14213a;--sysLine:#7f9cc9;--bg:#0b0f14;--card:#151b23;--line:#263040;--txt:#eef2f7;--dim:#93a1b5;--red:#e5484d;--org:#ff7a1a;--yel:#ffd60a;--grn:#30a46c;--blu:#3b82f6;--edge:#5f7089;--pri:#2563eb;--go:#1c7a4c;--stop:#c5313a}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 h1,label,summary,button,option,.chk,.grp,#bTitle,::placeholder,label+select{text-transform:capitalize}
@@ -96,20 +96,31 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
 #banner.org{background:#3a1d07;border-color:var(--org)}
 #banner.yel{background:#332d05;border-color:var(--yel)}
 #banner.ok{border-color:var(--grn)}
+/* app problems (no GPS, offline, off route) are not road hazards: cool and dashed, never the hazard colours */
+#banner.sys{background:var(--sysBg);border-style:dashed;border-color:var(--sysLine)}
+.bHead{display:flex;align-items:center;gap:12px}
+#bIcon{flex:none;display:flex}#bIcon:empty{display:none}
+#bIcon svg{width:44px;height:44px}
+#banner.red #bIcon{color:var(--red)}#banner.org #bIcon{color:var(--org)}#banner.yel #bIcon{color:var(--yel)}#banner.ok #bIcon{color:var(--grn)}#banner.sys #bIcon{color:var(--sys)}
+.ico{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 #bTitle{font-size:34px;font-weight:800;line-height:1.1}
 #bDist{font-size:64px;font-weight:800;line-height:1.05;margin-top:6px}
 #bText{font-size:21px;margin-top:8px;color:#dbe2ec}
 #bWorst{font-size:20px;font-weight:700;margin-top:10px}
-#bWorst.red{color:#ff9a9d}#bWorst.org{color:#ff9a52}
-#bWarn{order:-1;align-self:flex-start;background:var(--org);color:#1a0d00;font-size:18px;font-weight:700;border-radius:8px;padding:4px 10px;margin-bottom:10px}
+#bWorst.red{color:var(--rtxt)}#bWorst.org{color:#ff9a52}
+#bWarn{order:-1;align-self:flex-start;background:var(--sysBg);color:#dbe7fb;border:2px dashed var(--sysLine);font-size:18px;font-weight:700;border-radius:8px;padding:4px 10px;margin-bottom:10px}
 #bDist:empty,#bText:empty,#bWorst:empty,#bWarn:empty{display:none}
 #demoTag{background:#eef2f7;color:#0b0f14;font-size:20px;font-weight:800;text-align:center;border-radius:10px;padding:6px}
 #ahead{flex:1;overflow:auto;margin:6px 0}
-.it{display:flex;justify-content:space-between;gap:10px;padding:12px 6px;border-bottom:1px solid var(--line);font-size:18px}
-.it .k{font-weight:700}
+.it{display:flex;align-items:center;gap:10px;padding:12px 6px;border-bottom:1px solid var(--line);font-size:18px}
+.it .k{font-weight:700;flex:1}
+/* each hazard type has its own drawn icon on a chip in the severity colour, so colour is never the only cue */
+.it .ic{flex:none;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#0b0f14;background:var(--yel)}
+.it .ic svg{width:22px;height:22px}
+.it.red .ic{background:var(--red)}.it.org .ic{background:var(--org)}
 .it span+span{white-space:nowrap}
 .it.note{color:var(--dim);font-size:16px}
-.it.red .k{color:#ff8a8e}.it.org .k{color:var(--org)}.it.yel .k{color:var(--yel)}
+.it.red .k{color:var(--rtxt)}.it.org .k{color:var(--org)}.it.yel .k{color:var(--yel)}
 #stats{display:flex;flex-wrap:wrap;justify-content:space-around;text-align:center;padding:8px 0}
 #stats b{display:block;font-size:30px}
 #stats span{font-size:14px;color:var(--dim)}
@@ -251,7 +262,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
           <p><b>Worst ahead:</b> the large alert is the nearest hazard. If a more serious one is farther on, it shows under it, such as "Worst ahead: Road Closed, 30 mi".</p>
           <p><b>If the app cannot watch the road,</b> it says so once: "Location lost", "Off route" or "Traffic alerts are offline". It speaks again when it is working. With Spoken Alerts off, you get a chime when it stops.</p>
           <p><b>Phone on its side:</b> the nearest hazard is on the left and the full list is on the right.</p>
-          <dl><dt>Red</dt><dd>Road closed, or a delay over 30 minutes.</dd><dt>Orange</dt><dd>Delay of 10 to 30 minutes, or a crash with no delay reported. Also app warnings such as No GPS.</dd><dt>Yellow</dt><dd>Delay under 10 minutes, or none reported.</dd><dt>Green</dt><dd>Trip started, or route clear.</dd></dl>
+          <dl><dt>Red</dt><dd>Road closed, or a delay over 30 minutes.</dd><dt>Orange</dt><dd>Delay of 10 to 30 minutes, or a crash with no delay reported.</dd><dt>Yellow</dt><dd>Delay under 10 minutes, or none reported.</dd><dt>Green</dt><dd>Trip started, or route clear.</dd><dt>Blue-grey with a dashed edge</dt><dd>A problem with the app, not the road: No GPS, Off route or Alerts offline.</dd></dl><p>Each hazard type has its own symbol, such as a triangle for a crash and a barred circle for a closed road, so you can tell them apart without relying on colour.</p>
           <p><b>Rerouting:</b> if you leave the planned route, the app gets a new one without speaking. It speaks only if that fails. It does not reroute you around delays while you are still on the route.</p>
           <p><b>Arriving:</b> the trip ends by itself at your destination, or after you park close to it for about a minute. Tap <b>End Trip</b> to stop sooner.</p>
         </details>
@@ -267,7 +278,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
 <div id="drive" class="hide">
   <div id="bar"><span id="gps">GPS...</span><span id="chk">Checking...</span></div>
   <div id="demoTag" class="hide">DEMO DRIVE: not your real position</div>
-  <div id="banner" class="ok"><div id="bWarn"></div><div id="bTitle">Route active</div><div id="bDist"></div><div id="bText">Watching the road with you.</div><div id="bWorst"></div></div>
+  <div id="banner" class="ok"><div id="bWarn"></div><div class="bHead"><span id="bIcon" aria-hidden="true"></span><div id="bTitle">Route active</div></div><div id="bDist"></div><div id="bText">Watching the road with you.</div><div id="bWorst"></div></div>
   <div id="ahead"></div>
   <div id="stats">
     <div><b id="sLeft">--</b><span>miles left</span></div>
