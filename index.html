@@ -64,6 +64,14 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
 #guide dd{margin:2px 0 0;color:var(--dim)}
 .opt{display:block;width:100%;text-align:left;text-transform:none;margin-top:8px;font-size:15px;border:2px solid transparent}
 .opt.sel{border-color:var(--blu)}
+.step{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--pri);color:#fff;font-weight:700;font-size:17px;margin:14px 0 2px}
+.card>.step:first-child{margin-top:0}
+.sect{font-size:16px;margin:16px 0 8px}
+#mapBox{position:relative}
+#cd{position:absolute;inset:0;border-radius:10px;background:#0b0f149e;text-shadow:0 1px 3px #000,0 0 12px #000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:2px;padding:10px;cursor:pointer}
+#cdTitle{font-size:20px;font-weight:700}
+#cdNum{font-size:72px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#cdHint{font-size:16px;font-weight:600}
 #map{position:relative;height:240px;overflow:hidden;border-radius:10px;margin-top:10px;background:#dfe5ea}
 #map img{position:absolute;width:256px;height:256px;max-width:none}
 #map svg{position:absolute;left:0;top:0}
@@ -134,11 +142,13 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
     </details>
   </div>
 
+  <h2 class="sect">Quick Routes</h2>
   <div id="quicks"><button id="quick0" class="quick"></button><button id="quick1" class="quick"></button></div>
   <div class="msg" id="quickMsg" role="status"></div>
   <div id="quickPick" class="hist hide"></div>
 
   <div class="card">
+    <div class="step" aria-hidden="true">1</div>
     <label for="saved">Saved routes</label>
     <select id="saved"></select>
     <div class="row"><button id="save">Save route</button><button id="del">Delete</button></div>
@@ -150,11 +160,14 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
     <input id="to" type="text" autocomplete="off" placeholder="Address or city">
     <div id="toHist" class="hist hide"></div>
     <label class="chk"><input id="truck" type="checkbox"><span>Tractor Trailer Routing</span></label>
+    <div class="step" aria-hidden="true">2</div>
     <button class="pri" id="plan">Plan route</button>
     <div class="msg" id="planMsg" role="status"></div>
+    <div class="step hide" id="step3" aria-hidden="true">3</div>
     <div class="sum hide" id="sum"></div>
     <div id="options"></div>
-    <div id="map" class="hide"></div>
+    <div id="mapBox"><div id="map" class="hide"></div>
+      <div id="cd" class="hide" role="timer"><div id="cdTitle">Highlighted Route Begins In</div><div id="cdNum">5</div><div id="cdHint"></div></div></div>
   </div>
 
   <button class="go" id="depart" disabled>DEPART</button>
@@ -182,7 +195,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
       <label class="chk"><input id="avoidUnpaved" type="checkbox" checked><span>Avoid Unpaved Roads</span></label>
       <label class="chk"><input id="avoidFerries" type="checkbox" checked><span>Avoid Ferries</span></label>
       <p class="hint">Tractor Trailer Routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Save route keeps these settings with the route.</p>
-      <h2 class="grp">One-tap buttons</h2>
+      <h2 class="grp">Quick Routes</h2>
       <label for="qName0">First button name</label>
       <input id="qName0" type="text" autocomplete="off" maxlength="30">
       <p class="hint" id="qRoute0"></p>
@@ -206,14 +219,13 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
           <ol><li>Add Haul Alerts to your home screen.</li><li>Open <b>TomTom API Key</b>, paste your key and tap <b>Save Key</b>. It is stored only on this phone, and the box stays closed after that.</li><li>Tap <b>Test Key</b>. You should see "Key works".</li><li>Allow location when your phone asks.</li><li>Under <b>Settings</b>, tap <b>Test Alert Sound And Voice</b> and set your volume.</li></ol>
           <p><b>Getting updates:</b> open the app once while online, wait a few seconds, close it fully, then open it again.</p>
         </details>
-        <details><summary>One-tap buttons</summary>
+        <details><summary>Quick Routes</summary>
           <p><b>Home to Work</b> and <b>Work to Home</b> start a trip you make often with a single tap.</p>
-          <ol><li>Save a route for each direction. See <b>Saved Routes</b> below.</li><li>Tap <b>Home to Work</b>. The first time, it asks which saved route to use.</li><li>From then on, tap it to start. The app plans the fastest route and departs by itself. Tap again while it is planning to cancel.</li></ol>
-          <p><b>Rename or reset:</b> open <b>Settings</b> and find <b>One-Tap Buttons</b>. Reset brings back the original name and lets you choose a route again. It does not delete your saved route.</p>
-          <p><b>To choose between options A, B and C,</b> use <b>Plan Route</b> instead.</p>
-        </details>
+          <ol><li>Save a route for each direction. See <b>Saved Routes</b> below.</li><li>Tap <b>Home to Work</b>. The first time, it asks which saved route to use.</li><li>From then on, tap it to start. The app plans the fastest route and shows it on the map, highlighted in blue. Tap again while it is planning to cancel.</li><li>A 5 second countdown appears over the map. When it reaches zero, the trip starts by itself.</li><li><b>To take a different route,</b> tap the screen to stop the countdown, then tap option A, B or C, or its line on the map. The countdown starts again at 5 for that route.</li></ol>
+          <p><b>Rename or reset:</b> open <b>Settings</b> and find <b>Quick Routes</b>. Reset brings back the original name and lets you choose a route again. It does not delete your saved route.</p>
+                  </details>
         <details><summary>Plan a route</summary>
-          <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li>Leave <b>Tractor Trailer Routing</b> off for a car. Turn it on for a tractor trailer.</li><li>Tap <b>Plan Route</b>.</li><li>If you see options A, B and C, tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>. It stays at the bottom of the screen while you look at the options.</li></ol>
+          <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li>Leave <b>Tractor Trailer Routing</b> off for a car. Turn it on for a tractor trailer.</li><li>Tap <b>Plan Route</b> (step 2).</li><li>If you see options A, B and C (step 3), tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>. It stays at the bottom of the screen while you look at the options.</li></ol>
           <p>If you change an address, the vehicle or an Avoid setting, tap <b>Plan Route</b> again before you depart.</p>
           <p><b>Recent addresses:</b> tap From or To to see the last 4 addresses you typed there, then tap one to use it.</p>
           <p><b>Example:</b> you are parked in Nashville and heading to Atlanta. Type "Atlanta, GA" in To, tap <b>Plan Route</b>, pick an option and tap <b>DEPART</b>.</p>

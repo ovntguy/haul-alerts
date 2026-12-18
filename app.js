@@ -42,7 +42,7 @@
   // Saved with each route. The demo settings are left out so a real trip can never start as a demo.
   const ROUTE_SETTINGS = ['truck', 'avoid', 'look', 'poll', 'voice', 'kinds'];
 
-  // The two one-tap buttons. Each remembers a saved route by name, so saving that route again keeps the link.
+  // The two Quick Routes buttons. Each remembers a saved route by name, so saving that route again keeps the link.
   const QUICK = ['Home to Work', 'Work to Home'];
   const quick = QUICK.map((name, i) => Object.assign({ name, route: '' }, store.get('ha_quick', [])[i]));
   let starting = null; // the button whose route is being planned, if any
@@ -89,10 +89,10 @@
   // Anything that changes the trip drops the plan, so DEPART can never start an old one.
   function invalidatePlan(note) {
     const had = S.route || $('planMsg').textContent === 'Planning...';
-    S.gen++; S.route = null; S.planned = null; $('depart').disabled = true; clearOptions(); setStarting(null);
+    S.gen++; S.route = null; S.planned = null; $('depart').disabled = true; clearOptions(); setStarting(null); endCountdown();
     if (had) msg('planMsg', note || 'Tap Plan route again.');
   }
-  // ---------- one-tap buttons ----------
+  // ---------- Quick Routes buttons ----------
   function quickRoute(i) { return S.routes.findIndex(r => r.name.trim().toLowerCase() === quick[i].route.trim().toLowerCase()); }
   function fillQuick() {
     quick.forEach((q, i) => {
@@ -124,7 +124,7 @@
     unlockAudio(); // sound is only allowed from a tap, and the trip starts later than this one
     closePick(); invalidatePlan(); selectSaved(r); msg('quickMsg', '');
     const ok = await planRoute(i);
-    if (ok) depart();
+    if (ok) { S.quickArmed = true; showMap(); countdown(); }
     else if (ok === false) msg('quickMsg', $('planMsg').textContent, true);
   }
   quick.forEach((q, i) => {
@@ -297,8 +297,37 @@
     return [...seen.values()];
   }
 
+  // ---------- Quick Routes countdown ----------
+  // A Quick Routes trip waits 5 seconds on the map. Any tap stops it; picking another route then starts it again.
+  const COUNT = 5;
+  function showMap() {
+    const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if ($('map').scrollIntoView) $('map').scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+  }
+  function countdown() {
+    stopCountdown();
+    let left = COUNT;
+    const alt = S.options.length > 1;
+    $('cdHint').textContent = alt ? 'Tap To Select Alternate Route' : 'Tap To Stop';
+    $('cdNum').textContent = left; $('cd').classList.remove('hide');
+    msg('quickMsg', 'Highlighted route begins in ' + COUNT + ' seconds. ' + (alt ? 'Tap to select an alternate route.' : 'Tap to stop.'));
+    S.cdT = setInterval(() => {
+      left--;
+      if (left > 0) return void ($('cdNum').textContent = left);
+      endCountdown(); msg('quickMsg', ''); depart();
+    }, 1000);
+  }
+  function stopCountdown() { clearInterval(S.cdT); S.cdT = 0; $('cd').classList.add('hide'); }
+  function endCountdown() { stopCountdown(); S.quickArmed = false; }
+  // Capture runs before the tapped control, so a tap on another route stops this countdown and then starts a new one.
+  document.addEventListener('click', () => {
+    if (!S.cdT) return;
+    stopCountdown();
+    msg('quickMsg', S.options.length > 1 ? 'Stopped. Tap a route to start it in ' + COUNT + ' seconds, or tap DEPART.' : 'Stopped. Tap DEPART when ready.');
+  }, true);
+  function userPick(i) { pick(i); if (S.quickArmed) countdown(); }
   // ---------- plan ----------
-  $('plan').onclick = () => { msg('quickMsg', ''); closePick(); planRoute(null); };
+  $('plan').onclick = () => { msg('quickMsg', ''); closePick(); endCountdown(); planRoute(null); };
   // True when a route is ready, false when it failed, nothing when something else replaced it.
   async function planRoute(button) {
     readCfgUi(); saveKey();
@@ -331,7 +360,7 @@
     if ($('planMsg').scrollIntoView) $('planMsg').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
   }
   // ---------- route options and map ----------
-  function clearOptions() { S.options = []; $('sum').classList.add('hide'); $('options').innerHTML = ''; $('map').innerHTML = ''; $('map').classList.add('hide'); }
+  function clearOptions() { S.options = []; $('sum').classList.add('hide'); $('step3').classList.add('hide'); $('options').innerHTML = ''; $('map').innerHTML = ''; $('map').classList.add('hide'); }
   function timeText(sec) { const min = Math.round(sec / 60); return Math.floor(min / 60) + 'h ' + (min % 60) + 'm'; }
   function pick(i) {
     const rt = S.options[i]; if (!rt) return;
@@ -339,7 +368,7 @@
     msg('planMsg', S.places + (rt.truck ? '. Truck route' : '. Car route') +
       (rt.uses.length ? '. WARNING: this route still uses ' + rt.uses.join(' and ') + '.' : rt.avoid.length ? ', avoiding ' + rt.avoid.map(a => AVOID[a][1]).join(', ').replace(/, ([^,]*)$/, ' and $1') + '.' : '.'), rt.uses.length > 0);
     $('sum').innerHTML = '<div><b>' + Math.round(rt.total / C.MI) + '</b> miles</div><div><b>' + timeText(rt.time) + '</b></div><div>Traffic delay <b>' + Math.round(rt.delay / 60) + '</b> min</div>';
-    $('sum').classList.remove('hide');
+    $('sum').classList.remove('hide'); $('step3').classList.remove('hide');
     showOptions(i); drawMap(i);
   }
   function showOptions(sel) {
@@ -348,7 +377,7 @@
     S.options.forEach((o, i) => {
       const b = document.createElement('button'); b.className = 'opt' + (i === sel ? ' sel' : ''); b.ariaPressed = String(i === sel);
       b.textContent = 'ABC'[i] + ': ' + timeText(o.time) + ', ' + Math.round(o.total / C.MI) + ' mi, delay ' + Math.round(o.delay / 60) + ' min' + (o.roads.length ? ' via ' + o.roads.join(', ') : '') + (o.uses.length ? ' (uses ' + o.uses.join(', ') + ')' : '');
-      b.onclick = () => pick(i); box.appendChild(b);
+      b.onclick = () => userPick(i); box.appendChild(b);
     });
   }
   function drawMap(sel) {
@@ -362,7 +391,7 @@
     const main = v.paths[sel];
     el.innerHTML = tiles + '<svg width="' + w + '" height="' + h + '">' + lines + dot(main[0], '#30a46c') + dot(main[main.length - 1], '#e5484d') + '</svg><span class="tt">' + credit + '</span>';
   }
-  $('map').onclick = e => { const i = e.target && e.target.getAttribute && e.target.getAttribute('data-i'); if (i != null) pick(+i); };
+  $('map').onclick = e => { const i = e.target && e.target.getAttribute && e.target.getAttribute('data-i'); if (i != null) userPick(+i); };
   function getFix() {
     return new Promise((res, rej) => {
       if (!navigator.geolocation) return rej(new Error('This phone has no GPS available. Type a From address instead.'));
@@ -459,7 +488,7 @@
   $('depart').onclick = () => depart();
   async function depart() {
     if (!S.route) return;
-    readCfgUi(); unlockAudio();
+    endCountdown(); readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark(); S.lastOk = 0; S.planned = S.route;
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0; S.off = false; S.rerouting = false; S.tripNo++;
     S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; S.rerouteFail = false; S.warned = new Set();
