@@ -42,6 +42,11 @@ button:disabled{opacity:.4}
 .quick:not(.set){background:transparent;border-style:dashed;color:var(--dim)}
 .quick:not(.set) b{color:var(--txt)}
 .adv{border-top:1px solid var(--line);margin-top:20px}
+/* what changes the route sits with the route, folded to one line that says what is on */
+#optBox{border:1px solid var(--line);border-radius:10px;padding:0 12px;margin-top:14px}
+#optBox summary{padding:12px 0}
+#optBox[open]{padding-bottom:12px}
+#optSum{display:block;font-weight:400;font-size:14px;color:var(--dim);text-transform:none;margin-top:2px}
 #quickPick{margin-top:8px}
 .hist{border:1px solid var(--line);border-radius:10px;margin-top:4px;overflow:hidden}
 .hist button{display:block;width:100%;text-align:left;text-transform:none;border-radius:0;border-bottom:1px solid var(--line)}
@@ -179,7 +184,13 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
     <label for="to">To</label>
     <input id="to" type="text" autocomplete="off" placeholder="Address or city">
     <div id="toHist" class="hist hide"></div>
-    <label class="chk"><input id="truck" type="checkbox"><span>Tractor Trailer Routing</span></label>
+    <details id="optBox"><summary>Route options<span id="optSum"></span></summary>
+      <label class="chk"><input id="truck" type="checkbox"><span>Tractor Trailer Routing</span></label>
+      <label class="chk"><input id="avoidTolls" type="checkbox" checked><span>Avoid Toll Roads</span></label>
+      <label class="chk"><input id="avoidUnpaved" type="checkbox" checked><span>Avoid Unpaved Roads</span></label>
+      <label class="chk"><input id="avoidFerries" type="checkbox" checked><span>Avoid Ferries</span></label>
+      <p class="hint">Tractor Trailer Routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Save route keeps these options with the route.</p>
+    </details>
     <div class="step" aria-hidden="true"><span>2</span></div>
     <button class="pri" id="plan">Plan route</button>
     <div class="msg" id="planMsg" role="status"></div>
@@ -211,11 +222,6 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
       <h2 class="grp">Sound</h2>
       <label class="chk"><input id="voice" type="checkbox" checked><span>Spoken alerts</span></label>
       <div class="row"><button id="testAlert">Test alert sound and voice</button></div>
-      <h2 class="grp">Keep routes off</h2>
-      <label class="chk"><input id="avoidTolls" type="checkbox" checked><span>Avoid Toll Roads</span></label>
-      <label class="chk"><input id="avoidUnpaved" type="checkbox" checked><span>Avoid Unpaved Roads</span></label>
-      <label class="chk"><input id="avoidFerries" type="checkbox" checked><span>Avoid Ferries</span></label>
-      <p class="hint">Tractor Trailer Routing uses 13 ft 9 in, 80,000 lb, 70 mph max. Off means car routing. Save route keeps these settings with the route.</p>
       <details class="adv"><summary>Advanced</summary>
       <h2 class="grp">Quick Routes</h2>
       <label for="qName0">First button name</label>
@@ -249,7 +255,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
                   </details>
         <details><summary>Plan a route</summary>
           <p>Once a Quick Route is set up, this form is folded away under <b>Plan A Different Route</b>. Tap it to open.</p>
-          <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li>Leave <b>Tractor Trailer Routing</b> off for a car. Turn it on for a tractor trailer.</li><li>Tap <b>Plan Route</b> (step 2).</li><li>If you see options A, B and C (step 3), tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>. It stays at the bottom of the screen while you look at the options.</li></ol>
+          <ol><li><b>To start where you are,</b> leave <b>Start From My Current Location</b> ticked. From fills in when you plan. <b>To start somewhere else,</b> type an address in From. The box unticks itself.</li><li>Type an address or city in <b>To</b>.</li><li><b>Route Options</b> shows the vehicle and what the route avoids. Open it to turn on <b>Tractor Trailer Routing</b> for a tractor trailer, or to change what to avoid.</li><li>Tap <b>Plan Route</b> (step 2).</li><li>If you see options A, B and C (step 3), tap one, or tap its line on the map.</li><li>Tap <b>DEPART</b>. It stays at the bottom of the screen while you look at the options.</li></ol>
           <p>If you change an address, the vehicle or an Avoid setting, tap <b>Plan Route</b> again before you depart.</p>
           <p><b>Recent addresses:</b> tap From or To to see the last 4 addresses you typed there, then tap one to use it.</p>
           <p><b>Example:</b> you are parked in Nashville and heading to Atlanta. Type "Atlanta, GA" in To, tap <b>Plan Route</b>, pick an option and tap <b>DEPART</b>.</p>
@@ -259,7 +265,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
           <dl><dt>Save</dt><dd>Fill in the addresses and settings, tap <b>Save Route</b> and name it.</dd><dt>Use</dt><dd>Pick it under <b>Saved Routes</b>, then tap <b>Plan Route</b>.</dd><dt>Change</dt><dd>Pick it, make the change, tap <b>Save Route</b>, keep the same name and confirm.</dd><dt>Undo unsaved changes</dt><dd>Pick <b>None</b>, then pick the route again.</dd><dt>Delete</dt><dd>Pick it, tap <b>Delete</b> and confirm.</dd><dt>Start fresh</dt><dd>Pick <b>None</b>. Addresses clear and all settings return to their defaults, with Demo Drive off.</dd></dl>
           <p><b>Where it starts:</b> from its saved From address. Tick <b>Start From My Current Location</b> after picking it to start from where you are.</p>
           <p><b>Example: a route that starts wherever you are.</b> Pick <b>None</b> and type "Dallas, TX" in To. Tap <b>Save Route</b> before you plan, while From is still empty. Name it "To Dallas".</p>
-          <p><b>Example: allow tolls on one route only.</b> Pick the route and turn off <b>Avoid Toll Roads</b> in Settings. Tap <b>Save Route</b>, keep the same name and confirm. Your other routes still avoid tolls.</p>
+          <p><b>Example: allow tolls on one route only.</b> Pick the route and turn off <b>Avoid Toll Roads</b> under <b>Route Options</b>. Tap <b>Save Route</b>, keep the same name and confirm. Your other routes still avoid tolls.</p>
           <p>The app opens on the first saved route in your list. Changes you did not save are lost when you reopen it.</p>
         </details>
         <details><summary>Settings explained</summary>

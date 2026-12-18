@@ -60,6 +60,12 @@
     $('look').value = cfg.look; $('poll').value = cfg.poll;
     $('voice').checked = cfg.voice; $('demo').checked = cfg.demo; $('demoSpeed').value = cfg.demoSpeed;
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) e.checked = !!cfg.kinds[k]; });
+    optText();
+  }
+  // The folded Route options line says what is on, so the vehicle and avoids never have to be remembered.
+  function optText() {
+    const av = Object.keys(AVOID).filter(a => $(AVOID[a][0]).checked).map(a => AVOID[a][1]);
+    $('optSum').textContent = ($('truck').checked ? 'Tractor trailer' : 'Car') + (av.length ? ', avoids ' + av.join(', ').replace(/, ([^,]*)$/, ' and $1') : ', avoids nothing');
   }
   function readCfgUi() {
     cfg.look = Math.max(5, +$('look').value || 50); cfg.poll = Math.max(30, +$('poll').value || 180);
@@ -67,7 +73,7 @@
     Object.keys(AVOID).forEach(a => { cfg.avoid[a] = $(AVOID[a][0]).checked; });
     cfg.voice = $('voice').checked; cfg.demo = $('demo').checked; cfg.demoSpeed = Math.max(1, +$('demoSpeed').value || 30);
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) cfg.kinds[k] = e.checked; });
-    store.set('ha_cfg', cfg);
+    store.set('ha_cfg', cfg); optText();
   }
   $('key').value = S.key; $('keyBox').open = !S.key; keyState(); fillSaved(); loadCfgUi(); if (S.routes.length) selectSaved(0);
   // Set up with a key and a Quick Route: the form folds away, so the Quick Routes buttons are the page.
