@@ -44,7 +44,7 @@
 
   // The two Quick Routes buttons. Each remembers a saved route by name, so saving that route again keeps the link.
   const QUICK = ['Home to Work', 'Work to Home'];
-  const quick = QUICK.map((name, i) => Object.assign({ name, route: '' }, store.get('ha_quick', [])[i]));
+  const quick = QUICK.map((name, i) => Object.assign({ name, route: '', mode: 'ask' }, store.get('ha_quick', [])[i])); // mode: ask, depart or view
   let starting = null; // the button whose route is being planned, if any
 
   // ---------- setup UI ----------
@@ -97,7 +97,7 @@
   // Anything that changes the trip drops the plan, so DEPART can never start an old one.
   function invalidatePlan(note) {
     const had = S.route || $('planMsg').textContent === 'Planning...';
-    S.gen++; S.route = null; S.planned = null; $('depart').disabled = true; clearOptions(); setStarting(null); endCountdown();
+    S.gen++; S.route = null; S.planned = null; $('depart').disabled = true; clearOptions(); setStarting(null); closeAsk();
     if (had) msg('planMsg', note || 'Tap Plan route again.');
   }
   // ---------- Quick Routes buttons ----------
@@ -109,7 +109,7 @@
       name.textContent = q.name;
       sub.textContent = starting === i ? 'Planning. Tap to cancel.' : r ? (r.name.toLowerCase() === q.name.toLowerCase() ? 'Tap to start' : 'Starts ' + r.name) : 'Tap to choose a route';
       b.innerHTML = ''; b.appendChild(name); b.appendChild(sub); b.className = 'quick' + (r ? ' set' : '');
-      $('qName' + i).value = q.name;
+      $('qName' + i).value = q.name; $('qMode' + i).value = q.mode;
       $('qRoute' + i).textContent = r ? 'Starts the saved route "' + r.name + '".' : 'No route chosen yet.';
     });
   }
@@ -125,20 +125,46 @@
     add('Cancel', () => { closePick(); msg('quickMsg', ''); $('quick' + i).focus(); });
     box.classList.remove('hide');
   }
+  // A Quick Route plans at once. What happens when the plan is ready depends on the button's setting,
+  // or on the answer in the window: depart on the fastest route, or show the routes.
   async function startQuick(i) {
     if (starting === i) { invalidatePlan(); return msg('quickMsg', 'Cancelled.'); }
     const r = quickRoute(i);
     if (r < 0) return chooseQuick(i);
     unlockAudio(); // sound is only allowed from a tap, and the trip starts later than this one
     closePick(); invalidatePlan(); selectSaved(r); msg('quickMsg', '');
+    const req = S.quickReq = { go: quick[i].mode === 'ask' ? null : quick[i].mode, ready: false };
+    if (!req.go) openAsk(i);
     const ok = await planRoute(i);
-    if (ok) { S.quickArmed = true; armCountdown(); }
-    else if (ok === false) msg('quickMsg', $('planMsg').textContent, true);
+    if (S.quickReq !== req) return; // cancelled or replaced
+    if (ok) { req.ready = true; quickGo(); }
+    else { S.quickReq = null; closeAsk(); if (ok === false) msg('quickMsg', $('planMsg').textContent, true); }
   }
+  function quickGo() {
+    const req = S.quickReq; if (!req || !req.ready || !req.go) return;
+    S.quickReq = null;
+    if (req.go === 'depart') {
+      let f = 0; S.options.forEach((o, k) => { if (o.time < S.options[f].time) f = k; });
+      pick(f); depart();
+    } else showMap();
+  }
+  function openAsk(i) {
+    $('qaTitle').textContent = quick[i].name;
+    const d = $('quickAsk'); if (d.showModal && !d.open) d.showModal();
+    $('qaGo').focus && $('qaGo').focus();
+  }
+  function closeAsk() { const d = $('quickAsk'); if (d.open && d.close) d.close(); }
+  const answer = go => () => { const req = S.quickReq; closeAsk(); if (!req) return; req.go = go; quickGo(); };
+  $('qaGo').onclick = answer('depart');
+  $('qaView').onclick = answer('view');
+  $('qaCancel').onclick = () => { closeAsk(); invalidatePlan(); msg('quickMsg', 'Cancelled.'); };
+  // Back gesture or Escape closes the window the same way as Cancel.
+  $('quickAsk').addEventListener('cancel', e => { e.preventDefault(); $('qaCancel').onclick(); });
   quick.forEach((q, i) => {
     $('quick' + i).onclick = () => startQuick(i);
     $('qName' + i).addEventListener('change', () => { q.name = $('qName' + i).value.trim() || QUICK[i]; saveQuick(); msg('qMsg', 'Button renamed to ' + q.name + '.'); });
-    $('qReset' + i).onclick = () => { if (starting === i) invalidatePlan(); closePick(); msg('quickMsg', ''); q.name = QUICK[i]; q.route = ''; saveQuick(); msg('qMsg', q.name + ' is reset. Your saved route was not deleted.'); };
+    $('qMode' + i).addEventListener('change', () => { q.mode = $('qMode' + i).value; saveQuick(); msg('qMsg', q.name + ': ' + $('qMode' + i).selectedOptions[0].textContent + '.'); });
+    $('qReset' + i).onclick = () => { if (starting === i) invalidatePlan(); closePick(); msg('quickMsg', ''); q.name = QUICK[i]; q.route = ''; q.mode = 'ask'; saveQuick(); msg('qMsg', q.name + ' is reset. Your saved route was not deleted.'); };
   });
   // ---------- last typed addresses ----------
   const HISTORY = 4;
@@ -190,12 +216,18 @@
     if (!confirm('Delete saved route "' + S.routes[+v].name + '"?')) return;
     S.routes.splice(+v, 1); store.set('ha_routes', S.routes); fillSaved(); selectSaved(-1); invalidatePlan();
   };
-  function saveKey() { S.key = $('key').value.trim(); store.set('ha_key', S.key); keyState(); }
-  function keyState() { $('keyState').textContent = S.key ? 'Saved' : 'Needed'; }
+  function saveKey() { const k = $('key').value.trim(); if (k !== S.key) store.set('ha_keyok', false); S.key = k; store.set('ha_key', S.key); keyState(); }
+  function keyState() { $('keyState').textContent = S.key ? 'Saved' : 'Needed'; keyPlace(); }
+  // Once the key has worked it lives in Settings. Missing or rejected, it is back at the top where it is seen.
+  function keyPlace() {
+    const ok = !!S.key && store.get('ha_keyok', false), box = $('keyBox');
+    if (ok && box.parentNode !== $('keySlot')) { $('keySlot').appendChild(box); $('keyCard').classList.add('hide'); box.open = false; }
+    if (!ok && box.parentNode !== $('keyCard')) { $('keyCard').appendChild(box); $('keyCard').classList.remove('hide'); box.open = true; }
+  }
   $('saveKey').onclick = () => { saveKey(); msg('keyMsg', S.key ? 'Key saved on this device.' : 'Key cleared.'); };
   $('testKey').onclick = async () => {
     saveKey(); msg('keyMsg', 'Testing...');
-    try { const g = await geocode('Birmingham, AL'); msg('keyMsg', 'Key works: found ' + g.label); }
+    try { const g = await geocode('Birmingham, AL'); store.set('ha_keyok', true); msg('keyMsg', 'Key works: found ' + g.label + '. The key is now under Settings.'); keyState(); }
     catch (e) { msg('keyMsg', 'Key test failed: ' + explain(e), true); }
   };
   ['look', 'poll', 'voice'].forEach(id => $(id).addEventListener('change', settingChanged));
@@ -212,7 +244,7 @@
   // What to do about an error, for the setup screen. The short message alone is used while driving.
   function explain(e) {
     const m = e.message;
-    if (m.startsWith('Key rejected') || m.startsWith('Add your TomTom key')) { $('keyBox').open = true; return m + '. Paste the key under TomTom API Key and tap Test Key.'; }
+    if (m.startsWith('Key rejected') || m.startsWith('Add your TomTom key')) { store.set('ha_keyok', false); keyPlace(); $('keyBox').open = true; return m + '. Paste the key under TomTom API Key and tap Test Key.'; }
     if (m.startsWith('Too many requests')) return m + ' Wait a while, then try again.';
     if (m === 'No connection') return 'No connection. Check your signal, then try again.';
     if (m.startsWith('Not found')) return m + '. Add the city and state, such as "Dallas, TX".';
@@ -305,60 +337,15 @@
     return [...seen.values()];
   }
 
-  // ---------- Quick Routes countdown ----------
-  // A Quick Routes trip waits 5 seconds on the map. Any tap stops it; picking another route then starts it again.
-  const COUNT = 5;
+  // ---------- Quick Routes: the map ----------
+  // View Other Routes brings the options and map into view. Nothing departs until DEPART is tapped.
   function showMap() {
     const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
     if ($('mapBox').scrollIntoView) $('mapBox').scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
   }
-  function countdown() {
-    stopCountdown();
-    let left = COUNT;
-    const alt = cdText();
-    $('cdNum').textContent = left; $('cd').classList.remove('hide', 'stopped', 'wait'); $('mapBox').classList.add('counting');
-    const arc = $('cdArc'); arc.classList.remove('run'); if (arc.getBoundingClientRect) arc.getBoundingClientRect(); arc.classList.add('run'); // restart the ring
-    msg('quickMsg', 'Highlighted route begins in ' + COUNT + ' seconds. ' + (alt ? 'Tap to select an alternate route.' : 'Tap to stop.'));
-    S.cdT = setInterval(() => {
-      left--;
-      if (left > 0) return void ($('cdNum').textContent = left);
-      endCountdown(); msg('quickMsg', ''); depart();
-    }, 1000);
-  }
-  // The count starts once the page has come to rest on the map, so the scroll never eats the driver's 5 seconds
-  // and the panel's slide is seen.
-  function cdText() {
-    const alt = S.options.length > 1;
-    $('cdTitle').textContent = 'Highlighted Route Begins In'; $('cdHint').textContent = alt ? 'Tap To Select Alternate Route' : 'Tap To Stop';
-    $('cdNum').textContent = COUNT; return alt;
-  }
-  function armCountdown() {
-    // The panel takes its place unseen first, so the map and panel are centred together.
-    cdText(); $('cd').classList.remove('hide', 'stopped'); $('cd').classList.add('wait'); $('mapBox').classList.add('counting');
-    const go = () => { if (!S.cdWait) return; clearTimeout(S.cdWait); S.cdWait = 0; countdown(); };
-    const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    showMap();
-    S.cdWait = setTimeout(go, calm || !window.requestAnimationFrame ? 0 : 1200); // cap the wait
-    if (calm || !window.requestAnimationFrame) return;
-    // At rest = the same scroll position for about 100 ms (scrollend also fires for small layout nudges).
-    let last = -1, since = 0;
-    const watch = t => { if (!S.cdWait) return; if (scrollY !== last) { last = scrollY; since = t; } if (t - since >= 100) go(); else requestAnimationFrame(watch); };
-    requestAnimationFrame(watch);
-  }
-  function stopCountdown() { clearTimeout(S.cdWait); S.cdWait = 0; clearInterval(S.cdT); S.cdT = 0; $('cd').classList.add('hide'); $('cd').classList.remove('wait'); $('mapBox').classList.remove('counting'); }
-  function endCountdown() { stopCountdown(); S.quickArmed = false; }
-  // Capture runs before the tapped control, so a tap on another route stops this countdown and then starts a new one.
-  // A key press stops it too, for keyboard and switch users. The panel says Stopped where the eyes already are.
-  const stopTap = () => {
-    if (!S.cdT && !S.cdWait) return;
-    clearTimeout(S.cdWait); S.cdWait = 0; clearInterval(S.cdT); S.cdT = 0; msg('quickMsg', '');
-    $('cd').classList.remove('hide', 'wait'); $('cd').classList.add('stopped'); $('cdTitle').textContent = 'Stopped';
-    $('cdHint').textContent = S.options.length > 1 ? 'Tap a route to start it in ' + COUNT + ' seconds, or tap DEPART.' : 'Tap DEPART when ready.';
-  };
-  document.addEventListener('click', stopTap, true); document.addEventListener('keydown', stopTap, true);
-  function userPick(i) { pick(i); if (S.quickArmed) countdown(); }
+  const userPick = pick;
   // ---------- plan ----------
-  $('plan').onclick = () => { msg('quickMsg', ''); closePick(); endCountdown(); planRoute(null); };
+  $('plan').onclick = () => { msg('quickMsg', ''); closePick(); planRoute(null); };
   // True when a route is ready, false when it failed, nothing when something else replaced it.
   async function planRoute(button) {
     readCfgUi(); saveKey(); $('planBox').open = true; // the results and map are inside it
@@ -382,6 +369,7 @@
       options.forEach(o => { o.from = from; });
       S.options = options; S.places = 'From ' + from.label + ' to ' + to.label; pick(0);
       $('depart').disabled = false; setStarting(null); loadCredit();
+      if (!store.get('ha_keyok', false)) { store.set('ha_keyok', true); keyPlace(); } // a planned route proves the key works
       if (button == null) showResults();
       return true;
     } catch (e) { if (gen !== S.gen) return; setStarting(null); msg('planMsg', explain(e), true); return false; }
@@ -538,7 +526,7 @@
   $('depart').onclick = () => depart();
   async function depart() {
     if (!S.route) return;
-    endCountdown(); readCfgUi(); unlockAudio();
+    closeAsk(); readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark(); S.lastOk = 0; S.planned = S.route;
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0; S.off = false; S.rerouting = false; S.tripNo++;
     S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; S.rerouteFail = false; S.warned = new Set();
