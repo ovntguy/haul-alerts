@@ -402,7 +402,9 @@
     if (S.options.length < 2) return;
     S.options.forEach((o, i) => {
       const b = document.createElement('button'); b.className = 'opt' + (i === sel ? ' sel' : ''); b.ariaPressed = String(i === sel);
-      b.textContent = 'ABC'[i] + ': ' + timeText(o.time) + ', ' + Math.round(o.total / C.MI) + ' mi, delay ' + Math.round(o.delay / 60) + ' min' + (o.roads.length ? ' via ' + o.roads.join(', ') : '') + (o.uses.length ? ' (uses ' + o.uses.join(', ') + ')' : '');
+      const fast = S.options.every(p => o.time <= p.time), el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text; b.appendChild(e); };
+      el('span', 'oL', 'ABC'[i]); el('b', '', timeText(o.time)); if (fast) el('span', 'oTag', 'Fastest');
+      el('span', 'oSub', Math.round(o.total / C.MI) + ' mi, ' + (o.delay >= 60 ? Math.round(o.delay / 60) + ' min traffic delay' : 'no traffic delay') + (o.roads.length ? ', via ' + o.roads.join(', ') : '') + (o.uses.length ? ' (uses ' + o.uses.join(', ') + ')' : ''));
       b.onclick = () => userPick(i); box.appendChild(b);
     });
   }
@@ -758,11 +760,11 @@
   function updateBanner(ahead) {
     if (!ahead.length || lost()) {
       const q = quiet();
-      return setBanner(q.cls, q.title, '', [q.text, routeWarning()].filter(Boolean).join('  |  '), null, '', q.ic);
+      return setBanner(q.cls, q.title, '', [q.text, routeWarning()].filter(Boolean).join('\n'), null, '', q.ic);
     }
     const { inc, d } = ahead[0], dt = C.delayText(inc.delaySec);
     setBanner(C.severity(inc), inc.label + ' ahead', fmtMi(d),
-      [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road && roadText(inc), routeWarning()].filter(Boolean).join('  |  '), worstAhead(ahead),
+      [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road && roadText(inc), routeWarning()].filter(Boolean).join('\n'), worstAhead(ahead),
       S.apiFail || stale() ? 'Alerts offline. ' + (S.lastOk ? 'Last checked ' + clock(S.lastOk) : 'Not checked yet') : '', ICON[inc.kind] ? inc.kind : 'other');
   }
 

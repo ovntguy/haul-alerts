@@ -1,5 +1,5 @@
 // Raise this number with EVERY release that changes any file below. Phones keep the old version until it changes.
-const CACHE = 'haul-alerts-v18';
+const CACHE = 'haul-alerts-v19';
 const FILES = ['./', './index.html', './core.js', './app.js', './manifest.json', './icon.svg'];
 // The whole version is downloaded together or not at all. It takes over once the app is closed,
 // so one page never mixes files from two versions.
