@@ -132,7 +132,7 @@
     unlockAudio(); // sound is only allowed from a tap, and the trip starts later than this one
     closePick(); invalidatePlan(); selectSaved(r); msg('quickMsg', '');
     const ok = await planRoute(i);
-    if (ok) { S.quickArmed = true; showMap(); countdown(); }
+    if (ok) { S.quickArmed = true; armCountdown(); }
     else if (ok === false) msg('quickMsg', $('planMsg').textContent, true);
   }
   quick.forEach((q, i) => {
@@ -316,8 +316,9 @@
     stopCountdown();
     let left = COUNT;
     const alt = S.options.length > 1;
-    $('cdHint').textContent = alt ? 'Tap To Select Alternate Route' : 'Tap To Stop';
-    $('cdNum').textContent = left; $('cd').classList.remove('hide');
+    $('cdTitle').textContent = 'Highlighted Route Begins In'; $('cdHint').textContent = alt ? 'Tap To Select Alternate Route' : 'Tap To Stop';
+    $('cdNum').textContent = left; $('cd').classList.remove('hide', 'stopped'); $('mapBox').classList.add('counting');
+    const arc = $('cdArc'); arc.classList.remove('run'); if (arc.getBoundingClientRect) arc.getBoundingClientRect(); arc.classList.add('run'); // restart the ring
     msg('quickMsg', 'Highlighted route begins in ' + COUNT + ' seconds. ' + (alt ? 'Tap to select an alternate route.' : 'Tap to stop.'));
     S.cdT = setInterval(() => {
       left--;
@@ -325,14 +326,31 @@
       endCountdown(); msg('quickMsg', ''); depart();
     }, 1000);
   }
-  function stopCountdown() { clearInterval(S.cdT); S.cdT = 0; $('cd').classList.add('hide'); }
+  // The count starts once the page has come to rest on the map, so the scroll never eats the driver's 5 seconds
+  // and the panel's rise is seen. The frame grows first, so the map is centred at its full height.
+  function armCountdown() {
+    $('mapBox').classList.add('counting');
+    const go = () => { if (!S.cdWait) return; clearTimeout(S.cdWait); S.cdWait = 0; countdown(); };
+    const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    showMap();
+    S.cdWait = setTimeout(go, calm || !window.requestAnimationFrame ? 0 : 1200); // cap the wait
+    if (calm || !window.requestAnimationFrame) return;
+    // At rest = the same scroll position for about 100 ms (scrollend also fires for small layout nudges).
+    let last = -1, since = 0;
+    const watch = t => { if (!S.cdWait) return; if (scrollY !== last) { last = scrollY; since = t; } if (t - since >= 100) go(); else requestAnimationFrame(watch); };
+    requestAnimationFrame(watch);
+  }
+  function stopCountdown() { clearTimeout(S.cdWait); S.cdWait = 0; clearInterval(S.cdT); S.cdT = 0; $('cd').classList.add('hide'); $('mapBox').classList.remove('counting'); }
   function endCountdown() { stopCountdown(); S.quickArmed = false; }
   // Capture runs before the tapped control, so a tap on another route stops this countdown and then starts a new one.
-  document.addEventListener('click', () => {
-    if (!S.cdT) return;
-    stopCountdown();
-    msg('quickMsg', S.options.length > 1 ? 'Stopped. Tap a route to start it in ' + COUNT + ' seconds, or tap DEPART.' : 'Stopped. Tap DEPART when ready.');
-  }, true);
+  // A key press stops it too, for keyboard and switch users. The panel says Stopped where the eyes already are.
+  const stopTap = () => {
+    if (!S.cdT && !S.cdWait) return;
+    clearTimeout(S.cdWait); S.cdWait = 0; clearInterval(S.cdT); S.cdT = 0; msg('quickMsg', '');
+    $('cd').classList.remove('hide'); $('cd').classList.add('stopped'); $('cdTitle').textContent = 'Stopped';
+    $('cdHint').textContent = S.options.length > 1 ? 'Tap a route to start it in ' + COUNT + ' seconds, or tap DEPART.' : 'Tap DEPART when ready.';
+  };
+  document.addEventListener('click', stopTap, true); document.addEventListener('keydown', stopTap, true);
   function userPick(i) { pick(i); if (S.quickArmed) countdown(); }
   // ---------- plan ----------
   $('plan').onclick = () => { msg('quickMsg', ''); closePick(); endCountdown(); planRoute(null); };
