@@ -765,17 +765,25 @@
   }
 
   // ---------- tutorial ----------
-  // Shown once to a new user after the terms, and again from Settings. Each step marks one part of the screen.
+  // Shown once to a new user after the terms, and again from the top of the User Guide. Each step marks one part of the screen.
   const TOUR = [
     { t: 'Welcome to Traffic Scout', x: 'It watches your route and speaks up about crashes, closures and delays ahead. It does not give turn-by-turn directions, so keep your usual navigation app.' },
     { el: 'keyCard', key: true, t: 'Add your TomTom key', x: 'Paste your key, tap Save Key, then tap Test Key. It stays on this phone. Once it works, it moves into Settings.' },
-    { el: 'to', t: 'Where are you going?', x: 'Type an address or city in To. Leave Start From My Current Location ticked to start from where you are.' },
+    { el: ['label[for=saved]', 'saved', 'save', 'del'], t: 'Saved routes', x: 'For a trip you make often, fill in the route and tap Save Route to give it a name. Next time, pick it here and tap Plan Route. Delete removes the one picked.' },
+    { el: ['label[for=from]', 'from', 'useGps', 'to'], t: 'From and To', x: 'Type where you are going in To. Leave Start From My Current Location ticked to start where you are, or type a starting address in From.' },
     { el: 'optBox', t: 'Route options', x: 'Open Route Options to turn on Tractor Trailer Routing or change what the route avoids.' },
     { el: 'plan', t: 'Plan, pick, depart', x: 'Tap Plan Route, pick option A, B or C, then tap DEPART. Mount the phone and keep the app open while you drive.' },
     { el: 'quicks', t: 'Quick Routes', x: 'Save a route, then tap a Quick Routes button to link it. After that, one tap starts the trip.' },
-    { el: 'setSum', t: 'Settings', x: 'Alert distance, sounds and Quick Routes are in Settings. You can open this tutorial again there.' }
+    { el: 'setSum', t: 'Settings', x: 'Alert distance, sounds and Quick Routes are in Settings. To see this tutorial again, open the User Guide below.' }
   ];
   let tour = null; // { steps, i }
+  // The box around a step's parts (ids or selectors), or null when there is nothing to mark.
+  function tourRect(st) {
+    const rs = [].concat(st.el || []).map(k => $(k) || document.querySelector(k)).filter(e => e && e.getBoundingClientRect && e.offsetParent !== null).map(e => e.getBoundingClientRect());
+    if (!rs.length) return null;
+    const top = Math.min(...rs.map(r => r.top)), left = Math.min(...rs.map(r => r.left)), bottom = Math.max(...rs.map(r => r.bottom)), right = Math.max(...rs.map(r => r.right));
+    return { top, left, bottom, right, width: right - left, height: bottom - top };
+  }
   function firstTour() { if (!store.get('ha_tour', false) && !S.key && $('gate').classList.contains('hide')) startTour(); }
   function startTour() {
     if (S.trip) return;
@@ -792,11 +800,11 @@
     $('tourTitle').textContent = st.t; $('tourText').textContent = st.x;
     $('tourNext').textContent = last ? 'Done' : 'Next';
     $('tourSkip').classList[last ? 'add' : 'remove']('hide');
-    const el = st.el && $(st.el);
+    const r = tourRect(st);
     $('tourCard').className = '';
-    if (el && el.getBoundingClientRect) {
+    if (r) {
       // Centre the part in the room above the card, so the card can stay at the bottom.
-      const r = el.getBoundingClientRect(), room = innerHeight - $('tourCard').offsetHeight - 24;
+      const room = innerHeight - $('tourCard').offsetHeight - 24;
       const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
       scrollTo({ top: scrollY + r.top - Math.max(12, (room - r.height) / 2), behavior: calm ? 'auto' : 'smooth' });
     }
@@ -806,9 +814,9 @@
   // Called on scroll too, so the ring follows its part while the page moves.
   function placeTour() {
     if (!tour) return;
-    const st = tour.steps[tour.i], el = st.el && $(st.el), ring = $('tourRing'), card = $('tourCard');
-    if (!el || !el.getBoundingClientRect) { ring.className = 'none'; Object.assign(ring.style, { top: '50%', left: '50%', width: '0px', height: '0px' }); card.className = ''; return; }
-    const r = el.getBoundingClientRect(), pad = 6;
+    const r = tourRect(tour.steps[tour.i]), ring = $('tourRing'), card = $('tourCard');
+    if (!r) { ring.className = 'none'; Object.assign(ring.style, { top: '50%', left: '50%', width: '0px', height: '0px' }); card.className = ''; return; }
+    const pad = 6;
     ring.className = '';
     Object.assign(ring.style, { top: r.top - pad + 'px', left: r.left - pad + 'px', width: r.width + 2 * pad + 'px', height: r.height + 2 * pad + 'px' });
     // The card sits at the bottom, or at the top when the part is low on the page and only fits there.
