@@ -104,6 +104,21 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
 #map polyline.sel{stroke:#1d5fd6;stroke-width:6}
 #map span{position:absolute;right:4px;top:4px;font-size:11px;color:#222;background:#ffffffcc;padding:0 4px;border-radius:3px}
 .hide{display:none!important}
+/* first-launch tutorial: the page dims, a ring marks the part being explained, the card says what to do */
+#tour{position:fixed;inset:0;z-index:9}
+#tourRing{position:fixed;border-radius:14px;box-shadow:0 0 0 3px #9cc2ff,0 0 0 200vmax #05080cd9;pointer-events:none}
+#tourRing.none{box-shadow:0 0 0 200vmax #05080cd9}
+#tourCard{position:fixed;left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom));max-width:520px;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px 4px;box-shadow:0 12px 40px #000c}
+#tourCard.top{top:max(12px,env(safe-area-inset-top));bottom:auto}
+#tourStep{margin:0}
+#tourTitle{font-size:20px;margin:4px 0 6px}
+#tourText{margin:0;color:#dbe2ec;text-wrap:pretty}
+.tourNav{display:flex;justify-content:space-between;margin-top:6px}
+/* text links that are still big enough to tap */
+button.link{background:transparent;color:#9cc2ff;text-decoration:underline;text-underline-offset:4px;padding:12px 4px;min-height:48px;font-weight:600}
+#tourNext{font-size:18px;margin-left:auto}
+#tourSkip{color:var(--dim)}
+@media (prefers-reduced-motion:no-preference){#tourRing{transition:top .35s cubic-bezier(.16,1,.3,1),left .35s cubic-bezier(.16,1,.3,1),width .35s cubic-bezier(.16,1,.3,1),height .35s cubic-bezier(.16,1,.3,1)}#tourCard{animation:qaIn .25s cubic-bezier(.16,1,.3,1)}}
 /* terms: shown until accepted, and again from the link at the bottom */
 #gate{position:fixed;inset:0;z-index:10;background:var(--bg);overflow:auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #gate h2{font-size:22px;margin:6px 0}
@@ -223,7 +238,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
 
   <div class="card">
     <details id="settings">
-      <summary>Settings</summary>
+      <summary id="setSum">Settings</summary>
       <label for="look">Alert distance ahead (miles)</label>
       <input id="look" type="number" min="5" max="150" value="50">
       <label for="poll">Check every (seconds)</label>
@@ -253,6 +268,8 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
       <select id="qMode1"><option value="ask">Ask each time</option><option value="depart">Always depart fastest</option><option value="view">Always show routes</option></select>
       <div class="row"><button id="qReset1">Reset second button</button></div>
       <div class="msg" id="qMsg" role="status"></div>
+      <h2 class="grp">Help</h2>
+      <button class="link" id="tourAgain" type="button">Show the tutorial again</button>
       <div id="keySlot"></div>
       <details class="adv"><summary>Advanced</summary>
       <h2 class="grp">Testing</h2>
@@ -292,7 +309,7 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
           <p>The app opens on the first saved route in your list. Changes you did not save are lost when you reopen it.</p>
         </details>
         <details><summary>Settings explained</summary>
-          <dl><dt>Alert Distance Ahead (50 miles)</dt><dd>How far up the route to look for hazards.</dd><dt>Check Every (180 seconds)</dt><dd>How often to check traffic. Shorter uses more of your TomTom limit.</dd><dt>Hazard types (on)</dt><dd>Alerts for each type. Heavy Traffic Jams covers larger jams, or any jam with a delay of 3 minutes or more.</dd><dt>All Road Work (off)</dt><dd>Every work zone. Turning it on can mean many alerts.</dd><dt>Spoken Alerts (on)</dt><dd>Reads alerts aloud. The chime and screen still work when it is off.</dd><dt>Avoid Toll Roads, Unpaved Roads, Ferries (on)</dt><dd>Keeps routes off them where possible. If the only practical route uses one, you see a WARNING when you plan.</dd><dt>Demo Drive (off)</dt><dd>Pretends to drive the route, for testing. DEMO DRIVE shows on the drive screen. It turns off when you reopen the app.</dd></dl>
+          <dl><dt>Show The Tutorial Again</dt><dd>The short walk-through from the first start. Tap <b>Next</b> for each step, or <b>Skip</b> to close it.</dd><dt>Alert Distance Ahead (50 miles)</dt><dd>How far up the route to look for hazards.</dd><dt>Check Every (180 seconds)</dt><dd>How often to check traffic. Shorter uses more of your TomTom limit.</dd><dt>Hazard types (on)</dt><dd>Alerts for each type. Heavy Traffic Jams covers larger jams, or any jam with a delay of 3 minutes or more.</dd><dt>All Road Work (off)</dt><dd>Every work zone. Turning it on can mean many alerts.</dd><dt>Spoken Alerts (on)</dt><dd>Reads alerts aloud. The chime and screen still work when it is off.</dd><dt>Avoid Toll Roads, Unpaved Roads, Ferries (on)</dt><dd>Keeps routes off them where possible. If the only practical route uses one, you see a WARNING when you plan.</dd><dt>Demo Drive (off)</dt><dd>Pretends to drive the route, for testing. DEMO DRIVE shows on the drive screen. It turns off when you reopen the app.</dd></dl>
           <p><b>Truck size is fixed</b> at 13 ft 9 in high, 80,000 lb and 70 mph. If your load is taller or heavier, check clearances and limits yourself.</p>
         </details>
         <details><summary>While you drive</summary>
@@ -348,6 +365,16 @@ details summary{cursor:pointer;font-weight:600;padding:12px 0}
     <p class="hint">Traffic Scout © 2026 ovntguy. All rights reserved. Map, route and traffic data <span class="tt">© TomTom</span>. This app contains no third-party open-source code. It is not made, sponsored or endorsed by TomTom.</p>
     <p id="gateNote">If you do not agree, close the app and do not use it.</p>
     <button class="pri" id="accept">I was invited and I agree</button>
+  </div>
+</div>
+
+<div id="tour" class="hide" role="dialog" aria-modal="true" aria-labelledby="tourTitle" aria-describedby="tourText">
+  <div id="tourRing"></div>
+  <div id="tourCard">
+    <p class="hint" id="tourStep"></p>
+    <h2 id="tourTitle"></h2>
+    <p id="tourText" aria-live="polite"></p>
+    <div class="tourNav"><button class="link" id="tourSkip" type="button">Skip</button><button class="link" id="tourNext" type="button">Next</button></div>
   </div>
 </div>
 
