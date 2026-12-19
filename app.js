@@ -529,7 +529,7 @@
     closeAsk(); readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark(); S.lastOk = 0; S.planned = S.route;
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0; S.off = false; S.rerouting = false; S.tripNo++;
-    S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; S.rerouteFail = false; S.warned = new Set();
+    S.hadHazard = false; S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; S.rerouteFail = false; S.warned = new Set();
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
     $('demoTag').classList[cfg.demo ? 'remove' : 'add']('hide'); $('ahead').innerHTML = '';
     setBanner('ok', 'Trip started', '', 'Watching the road with you.', null, '', 'ok');
@@ -753,8 +753,11 @@
   function updateBanner(ahead) {
     if (!ahead.length || lost()) {
       const q = quiet();
+      // The hazards are gone or passed: say so once. Other quiet states (offline, rerouting) wait for Route clear.
+      if (q.title === 'Route clear' && S.hadHazard) { S.hadHazard = false; speak('Route clear. ' + q.text); }
       return setBanner(q.cls, q.title, '', [q.text, routeWarning()].filter(Boolean).join('\n'), null, '', q.ic);
     }
+    S.hadHazard = true;
     const { inc, d } = ahead[0], dt = C.delayText(inc.delaySec);
     setBanner(C.severity(inc), inc.label + ' ahead', fmtMi(d),
       [C.causeText(inc), dt ? 'Delay ' + dt : '', inc.road && roadText(inc), routeWarning()].filter(Boolean).join('\n'), worstAhead(ahead),
