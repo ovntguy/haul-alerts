@@ -15,6 +15,7 @@
   const PARK_ZONE_M = 200, FETCH_MS = 20000;
   const REROUTE_GAP_MS = 60000; // at most one new route a minute
   const RETRY_MS = 20000;
+  const UNDO_MS = 6000; // time to take back End Trip
   const FIX_MS = 60000, FIX_STOPPED_MS = 300000; // position too old; a stopped phone may send none for a while
 
   const $ = id => document.getElementById(id);
@@ -52,7 +53,7 @@
     const sel = $('saved'); sel.innerHTML = '';
     const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'None'; sel.appendChild(o0);
     S.routes.forEach((r, i) => { const o = document.createElement('option'); o.value = i; o.textContent = r.name; sel.appendChild(o); });
-    fillQuick();
+    $('del').disabled = sel.value === ''; fillQuick();
   }
   function loadCfgUi() {
     $('truck').checked = cfg.truck; $('useGps').checked = cfg.gps;
@@ -75,6 +76,13 @@
     Object.keys(cfg.kinds).forEach(k => { const e = $('k_' + k); if (e) cfg.kinds[k] = e.checked; });
     store.set('ha_cfg', cfg); optText();
   }
+  // A new user sees only the key, From and To, and Plan. Saved routes and Quick Routes appear after the first route.
+  function setFresh(on) {
+    if (!on) store.set('ha_planned', true);
+    $('setup').classList[on ? 'add' : 'remove']('fresh');
+    let n = 0; if (document.querySelectorAll) document.querySelectorAll('.step').forEach(st => { if (!(on && st.classList.contains('later'))) st.firstElementChild.textContent = ++n; });
+  }
+  setFresh(!S.routes.length && !store.get('ha_planned', false));
   $('key').value = S.key; $('keyBox').open = !S.key; keyState(); fillSaved(); loadCfgUi(); if (S.routes.length) selectSaved(0);
   // Set up with a key and a Quick Route: the form folds away, so the Quick Routes buttons are the page.
   if (S.key && quick.some((q, i) => quickRoute(i) >= 0)) { $('planBox').open = false; $('planSum').textContent = 'Plan a different route'; }
@@ -91,7 +99,7 @@
     cfg.gps = !(r && r.from); // a saved From address is the start; without one, use the current location
     for (const k of ROUTE_SETTINGS) if (set[k] !== undefined) cfg[k] = k === 'kinds' || k === 'avoid' ? Object.assign({}, defaults[k], set[k]) : set[k];
     if (!r) { cfg.demo = defaults.demo; cfg.demoSpeed = defaults.demoSpeed; }
-    store.set('ha_cfg', cfg); loadCfgUi();
+    store.set('ha_cfg', cfg); loadCfgUi(); $('del').disabled = !r;
   }
   $('saved').onchange = () => { const v = $('saved').value; selectSaved(v === '' ? -1 : +v); invalidatePlan(); };
   // Anything that changes the trip drops the plan, so DEPART can never start an old one.
@@ -107,7 +115,7 @@
       const b = $('quick' + i), r = S.routes[quickRoute(i)];
       const name = document.createElement('b'), sub = document.createElement('span');
       name.textContent = q.name;
-      sub.textContent = starting === i ? 'Planning. Tap to cancel.' : r ? (r.name.toLowerCase() === q.name.toLowerCase() ? 'Tap to start' : 'Starts ' + r.name) : 'Tap to choose a route';
+      sub.textContent = starting === i ? 'Planning. Tap to cancel.' : r ? (r.name.toLowerCase() === q.name.toLowerCase() ? 'Tap to start' : 'Route: ' + r.name) : 'Tap to choose a route';
       b.innerHTML = ''; b.appendChild(name); b.appendChild(sub); b.className = 'quick' + (r ? ' set' : '');
       $('qName' + i).value = q.name; $('qMode' + i).value = q.mode;
       $('qRoute' + i).textContent = r ? 'Starts the saved route "' + r.name + '".' : 'No route chosen yet.';
@@ -194,13 +202,13 @@
   // Typed addresses are no longer the saved route, so the list must not still show it: picking it again would do nothing.
   ['from', 'to'].forEach(id => $(id).addEventListener('input', () => { $('saved').value = ''; S.lastName = ''; invalidatePlan(); }));
   // The route stays selected, so it can still be deleted or saved again with the new setting.
-  function settingChanged() { readCfgUi(); if ($('saved').value !== '') msg('planMsg', 'Setting changed. Tap Save route to keep it with this route.'); }
+  function settingChanged() { readCfgUi(); if ($('saved').value !== '') msg('savedMsg', 'Setting changed. Tap Save Route to keep it with this route.'); }
   $('useGps').addEventListener('change', () => { settingChanged(); invalidatePlan(); });
   Object.values(AVOID).forEach(([id]) => $(id).addEventListener('change', () => { settingChanged(); invalidatePlan('Tap Plan route to use this setting.'); }));
   $('save').onclick = () => {
     const from = $('from').value.trim(), to = $('to').value.trim();
     readCfgUi();
-    if (!to || (!from && !cfg.gps)) return msg('planMsg', cfg.gps ? 'Enter To first.' : 'Enter From and To first.', true);
+    if (!to || (!from && !cfg.gps)) return msg('savedMsg', cfg.gps ? 'Type where you are going in To first.' : 'Type From and To first.', true);
     const name = (prompt ? prompt('Name for this route:', S.lastName || (cfg.gps ? 'Current Location' : from.split(',')[0]) + ' to ' + to.split(',')[0]) : null);
     if (!name) return;
     const same = r => r.name.trim().toLowerCase() === name.trim().toLowerCase(), n = S.routes.filter(same).length;
@@ -209,15 +217,15 @@
     const set = JSON.parse(JSON.stringify(Object.fromEntries(ROUTE_SETTINGS.map(k => [k, cfg[k]]))));
     remember('from'); remember('to');
     S.routes.push({ name, from, to, set }); store.set('ha_routes', S.routes); fillSaved(); selectSaved(S.routes.length - 1);
-    msg('planMsg', 'Saved with its settings.');
+    msg('savedMsg', 'Saved with its settings.'); setFresh(false);
   };
   $('del').onclick = () => {
-    const v = $('saved').value; if (v === '') return msg('planMsg', 'Pick a saved route to delete first.', true);
+    const v = $('saved').value; if (v === '') return msg('savedMsg', 'Pick a saved route to delete first.', true);
     if (!confirm('Delete saved route "' + S.routes[+v].name + '"?')) return;
-    S.routes.splice(+v, 1); store.set('ha_routes', S.routes); fillSaved(); selectSaved(-1); invalidatePlan();
+    const gone = S.routes.splice(+v, 1)[0]; store.set('ha_routes', S.routes); fillSaved(); selectSaved(-1); invalidatePlan(); msg('savedMsg', 'Deleted "' + gone.name + '".');
   };
-  function saveKey() { const k = $('key').value.trim(); if (k !== S.key) store.set('ha_keyok', false); S.key = k; store.set('ha_key', S.key); keyState(); }
-  function keyState() { $('keyState').textContent = S.key ? 'Saved' : 'Needed'; keyPlace(); }
+  function saveKey() { const k = $('key').value.trim(); if (k !== S.key) { store.set('ha_keyok', false); store.set('ha_keybad', false); } S.key = k; store.set('ha_key', S.key); keyState(); }
+  function keyState() { const bad = !!S.key && store.get('ha_keybad', false); $('keyState').textContent = !S.key ? 'Needed' : bad ? 'Rejected' : 'Saved'; $('keyState').className = bad ? 'bad' : ''; keyPlace(); }
   // Once the key has worked it lives in Settings. Missing or rejected, it is back at the top where it is seen.
   function keyPlace() {
     const ok = !!S.key && store.get('ha_keyok', false), box = $('keyBox');
@@ -227,8 +235,8 @@
   $('saveKey').onclick = () => { saveKey(); msg('keyMsg', S.key ? 'Key saved on this device.' : 'Key cleared.'); };
   $('testKey').onclick = async () => {
     saveKey(); msg('keyMsg', 'Testing...');
-    try { const g = await geocode('Birmingham, AL'); store.set('ha_keyok', true); msg('keyMsg', 'Key works: found ' + g.label + '. The key is now under Settings.'); keyState(); }
-    catch (e) { msg('keyMsg', 'Key test failed: ' + explain(e), true); }
+    try { const g = await geocode('Birmingham, AL'); store.set('ha_keyok', true); store.set('ha_keybad', false); msg('keyMsg', 'Key works: found ' + g.label + '. The key is now under Settings.'); keyState(); }
+    catch (e) { msg('keyMsg', 'Key test failed: ' + explain(e, true), true); }
   };
   ['look', 'poll', 'voice'].forEach(id => $(id).addEventListener('change', settingChanged));
   ['demo', 'demoSpeed'].forEach(id => $(id).addEventListener('change', readCfgUi));
@@ -242,9 +250,19 @@
   function msg(id, t, err) { const e = $(id); e.textContent = t; e.className = 'msg' + (err ? ' err' : ''); }
 
   // What to do about an error, for the setup screen. The short message alone is used while driving.
-  function explain(e) {
+  // A key problem is also shown on the key itself, at the top, and brought into view.
+  function explain(e, atKey) {
     const m = e.message;
-    if (m.startsWith('Key rejected') || m.startsWith('Add your TomTom key')) { store.set('ha_keyok', false); keyPlace(); $('keyBox').open = true; return m + '. Paste the key under TomTom API Key and tap Test Key.'; }
+    if (m.startsWith('Key rejected') || m.startsWith('Add your TomTom key')) {
+      const rejected = m.startsWith('Key rejected');
+      store.set('ha_keyok', false); if (rejected) store.set('ha_keybad', true); keyState(); $('keyBox').open = true;
+      const fix = rejected ? 'TomTom rejected this key. Check it, paste it again and tap Test Key.' : 'Paste your TomTom key here, tap Save Key, then Test Key.';
+      if (atKey) return fix;
+      msg('keyMsg', fix, true);
+      const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if ($('keyCard').scrollIntoView) $('keyCard').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+      return (rejected ? 'TomTom rejected the key.' : 'No TomTom key yet.') + ' Fix it under TomTom API Key at the top.';
+    }
     if (m.startsWith('Too many requests')) return m + ' Wait a while, then try again.';
     if (m === 'No connection') return 'No connection. Check your signal, then try again.';
     if (m.startsWith('Not found')) return m + '. Add the city and state, such as "Dallas, TX".';
@@ -282,7 +300,7 @@
     try {
     let r;
     try { r = await fetch(url, { signal: ctl.signal }); } catch (e) { throw new Error('No connection'); }
-    if (r.status === 403 || r.status === 401) throw new Error('Key rejected (' + r.status + ')');
+    if (r.status === 403 || r.status === 401) throw new Error('Key rejected');
     if (r.status === 429) throw new Error('Too many requests (daily limit?)');
     if (!r.ok) { let t = ''; try { t = (await r.json()).detailedError.message; } catch (e) {} throw new Error('TomTom error ' + r.status + (t ? ': ' + t : '')); }
     try { return await r.json(); } catch (e) { if (ctl.signal.aborted) throw new Error('No connection'); throw e; }
@@ -351,7 +369,7 @@
     readCfgUi(); saveKey(); $('planBox').open = true; // the results and map are inside it
     const gen = ++S.gen; setStarting(button);
     $('depart').disabled = true; clearOptions();
-    if (!$('to').value.trim() || (!cfg.gps && !$('from').value.trim())) { S.route = null; setStarting(null); msg('planMsg', cfg.gps ? 'Enter To first.' : 'Enter From and To first.', true); return false; }
+    if (!$('to').value.trim() || (!cfg.gps && !$('from').value.trim())) { S.route = null; setStarting(null); msg('planMsg', cfg.gps ? 'Type where you are going in To first.' : 'Type From and To first.', true); return false; }
     msg('planMsg', 'Planning...');
     try {
       const to = await geocode($('to').value.trim());
@@ -369,7 +387,8 @@
       options.forEach(o => { o.from = from; });
       S.options = options; S.places = 'From ' + from.label + ' to ' + to.label; pick(0);
       $('depart').disabled = false; setStarting(null); loadCredit();
-      if (!store.get('ha_keyok', false)) { store.set('ha_keyok', true); keyPlace(); } // a planned route proves the key works
+      if (!store.get('ha_keyok', false) || store.get('ha_keybad', false)) { store.set('ha_keyok', true); store.set('ha_keybad', false); keyState(); } // a planned route proves the key works
+      setFresh(false);
       if (button == null) showResults();
       return true;
     } catch (e) { if (gen !== S.gen) return; setStarting(null); msg('planMsg', explain(e), true); return false; }
@@ -524,16 +543,16 @@
 
   // ---------- trip ----------
   $('depart').onclick = () => depart();
-  async function depart() {
+  async function depart(resume) {
     if (!S.route) return;
-    closeAsk(); readCfgUi(); unlockAudio();
+    closeAsk(); hideToast(); readCfgUi(); unlockAudio();
     const gen = ++S.gen; lastIncidents = []; clearPark(); S.lastOk = 0; S.planned = S.route;
     S.trip = true; S.alerts = new Map(); S.along = 0; S.lastSeg = 0; S.offCount = 0; S.apiFail = 0; S.reroutedAt = 0; S.lastReroute = 0; S.off = false; S.rerouting = false; S.tripNo++;
-    S.hadHazard = false; S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; S.rerouteFail = false; S.warned = new Set();
+    S.hadHazard = false; if (resume) { S.alerts = resume.alerts; S.hadHazard = resume.hadHazard; } S.pos = null; S.fixAt = Date.now(); S.gpsFail = false; S.gpsDenied = false; S.rerouteFail = false; S.warned = new Set();
     $('setup').classList.add('hide'); $('drive').classList.remove('hide');
     $('demoTag').classList[cfg.demo ? 'remove' : 'add']('hide'); $('ahead').innerHTML = '';
-    setBanner('ok', 'Trip started', '', 'Watching the road with you.', null, '', 'ok');
-    speak((cfg.demo ? 'Demo trip' : 'Trip') + ' started. Watching the road with you.');
+    setBanner('ok', resume ? 'Trip resumed' : 'Trip started', '', 'Watching the road with you.', null, '', 'ok');
+    speak((cfg.demo ? 'Demo trip' : 'Trip') + (resume ? ' resumed.' : ' started. Watching the road with you.'));
     let wake = null;
     try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     if (gen !== S.gen) { try { if (wake) wake.release(); } catch (e) {} return; } // ended while waiting
@@ -543,7 +562,21 @@
     poll(); S.pollT = setInterval(poll, cfg.poll * 1000);
   }
   // The test alert shows this screen with no trip running: then just close it and leave any plan alone.
-  $('end').onclick = () => { if (S.trip) endTrip(); else { hush(); $('drive').classList.add('hide'); $('setup').classList.remove('hide'); } };
+  // Ending by hand can be undone for a few seconds: the same route carries on, and hazards already announced stay quiet.
+  $('end').onclick = () => {
+    if (!S.trip) { hush(); $('drive').classList.add('hide'); $('setup').classList.remove('hide'); return; }
+    const was = { route: S.planned || S.route, alerts: S.alerts, hadHazard: S.hadHazard };
+    endTrip(); speak('Trip ended.');
+    toast('Trip ended.', () => { S.route = was.route; depart(was); }, UNDO_MS);
+  };
+  let toastT = null;
+  function toast(text, undo, ms) {
+    clearTimeout(toastT); $('toastText').textContent = text;
+    $('toastUndo').classList[undo ? 'remove' : 'add']('hide');
+    $('toastUndo').onclick = () => { hideToast(); if (undo) undo(); };
+    $('toast').classList.remove('hide'); toastT = setTimeout(hideToast, ms);
+  }
+  function hideToast() { clearTimeout(toastT); $('toast').classList.add('hide'); }
   function endTrip() {
     S.gen++; S.trip = false; clearPark(); clearInterval(S.pollT); clearInterval(S.demoT); clearInterval(S.fixT);
     if (S.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(S.watchId);
@@ -622,7 +655,7 @@
   function arrive() {
     if (!S.trip) return;
     endTrip(); // cancels speech, so speak afterwards
-    msg('planMsg', 'You have arrived. Trip ended.');
+    msg('planMsg', 'You have arrived. Trip ended.'); toast('You have arrived. Trip ended.', null, 10000);
     speak('You have arrived.');
   }
   // Silent: no voice; the banner only stops saying "Route clear" meanwhile. Hazards already announced stay announced.
@@ -769,10 +802,10 @@
   const TOUR = [
     { t: 'Welcome to Traffic Scout', x: 'It watches your route and speaks up about crashes, closures and delays ahead. It does not give turn-by-turn directions, so keep your usual navigation app.' },
     { el: 'keyCard', key: true, t: 'Add your TomTom key', x: 'Paste your key, tap Save Key, then tap Test Key. It stays on this phone. Once it works, it moves into Settings.' },
-    { el: ['label[for=saved]', 'saved', 'save', 'del'], t: 'Saved routes', x: 'For a trip you make often, fill in the route and tap Save Route to give it a name. Next time, pick it here and tap Plan Route. Delete removes the one picked.' },
     { el: ['label[for=from]', 'from', 'useGps', 'to'], t: 'From and To', x: 'Type where you are going in To. Leave Start From My Current Location ticked to start where you are, or type a starting address in From.' },
     { el: 'optBox', t: 'Route options', x: 'Open Route Options to turn on Tractor Trailer Routing or change what the route avoids.' },
-    { el: 'plan', t: 'Plan, pick, depart', x: 'Tap Plan Route, pick option A, B or C, then tap DEPART. Mount the phone and keep the app open while you drive.' },
+    { el: 'plan', t: 'Plan, pick, depart', x: 'Tap Plan Route, pick option A, B or C, then tap DEPART. Mount the phone and keep the app open while you drive.', fresh: ' After your first route, Saved Routes and Quick Routes appear here too.' },
+    { el: ['label[for=saved]', 'saved', 'save', 'del'], t: 'Saved routes', x: 'For a trip you make often, tap Save Route and give it a name. Next time, pick it here and tap Plan Route. Delete removes the one picked.' },
     { el: 'quicks', t: 'Quick Routes', x: 'Save a route, then tap a Quick Routes button to link it. After that, one tap starts the trip.' },
     { el: 'setSum', t: 'Settings', x: 'Alert distance, sounds and Quick Routes are in Settings. To see this tutorial again, open the User Guide below.' }
   ];
@@ -788,8 +821,9 @@
   function startTour() {
     if (S.trip) return;
     // The key step only while the key still needs adding; afterwards it lives in Settings.
-    tour = { steps: TOUR.filter(s => !s.key || !$('keyCard').classList.contains('hide')), i: 0 };
     $('planBox').open = true;
+    // Parts not on screen yet (the key once it works, saved routes before the first route) are left out.
+    tour = { steps: TOUR.filter(s => !s.el || tourRect(s)), i: 0 };
     $('tour').classList.remove('hide'); $('setup').inert = true;
     addEventListener('scroll', placeTour, { passive: true }); addEventListener('resize', placeTour);
     tourStep();
@@ -797,7 +831,7 @@
   function tourStep() {
     const st = tour.steps[tour.i], last = tour.i === tour.steps.length - 1;
     $('tourStep').textContent = 'Step ' + (tour.i + 1) + ' of ' + tour.steps.length;
-    $('tourTitle').textContent = st.t; $('tourText').textContent = st.x;
+    $('tourTitle').textContent = st.t; $('tourText').textContent = st.x + (st.fresh && $('setup').classList.contains('fresh') ? st.fresh : '');
     $('tourNext').textContent = last ? 'Done' : 'Next';
     $('tourSkip').classList[last ? 'add' : 'remove']('hide');
     const r = tourRect(st);
